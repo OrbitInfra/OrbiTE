@@ -150,13 +150,19 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
     }
     assert!(!state.locally_drained && !task.locally_drained);
     assert_eq!((state.completed_tasks, state.transferred_bytes), (0, 0));
-    assert!(matches!(
-        task.failure.unwrap().error,
-        Error::Unquiesced {
-            operation: "staging host munmap",
-            code: libc::EIO
+    let Error::Unquiesced { operation, code } = task.failure.unwrap().error else {
+        panic!("failed mapping retirement must keep the task unquiesced");
+    };
+    // A consumed entry quarantines its ring. Before consumption the individual
+    // task carries the mapping error directly. The pool retains EIO in both cases.
+    assert_eq!(
+        (operation, code),
+        if expected_receipts == 1 {
+            ("io_uring drain", -libc::EPROTO)
+        } else {
+            ("staging host munmap", libc::EIO)
         }
-    ));
+    );
     assert!(matches!(batch.free(), Err(Error::BatchBusy)));
     drop(batch);
     let stats = f.engine.stats()?;
