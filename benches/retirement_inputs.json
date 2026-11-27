@@ -1,0 +1,275 @@
+{
+  "parent": {
+    "sha": "8d6a6639b90853b58260f6b1581d0447f2e8c480",
+    "original": "d84a3decb192b3066e40c9b6c4aa7453e98dc484",
+    "tests": [
+      {
+        "name": "large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1",
+          "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+        },
+        "patterns": [
+          "idle direct READ pages: \\d+ -> \\d+ resident bytes",
+          "private READ receipts \\[1, 1, 1, 1, 1\\]; hot prefix \\d+ bytes; enters \\[1, 1, 1, 1, 1\\]",
+          "direct READ page publication: \\d+ confirmed bytes moved; \\d+ old bytes recycled"
+        ]
+      },
+      {
+        "name": "large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "full": "transport::io_uring::tests::inline::group::partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1"
+        },
+        "patterns": [
+          "retirement case=one-consumed CQE=Some\\(67108864\\) recycled_bytes=[1-9][0-9]* warm_unmap_failures=1 new_unmap_failures=0 locally_drained=false retained_bytes=67108864",
+          "retirement case=zero-enter CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864",
+          "retirement case=rejected-push CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864"
+        ]
+      },
+      {
+        "name": "direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "full": "transport::io_uring::tests::inline::group::rollback::direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "full": "transport::io_uring::tests::inline::group::rollback::mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "env": {},
+        "patterns": []
+      }
+    ]
+  },
+  "candidate": {
+    "sha": "955b4a57ff396d24bc7c40a9eb5ab48be9d2ca2c",
+    "original": "3cfb2c8055ef34b1bec3722618119b8db21c305c",
+    "tests": [
+      {
+        "name": "large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1",
+          "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+        },
+        "patterns": [
+          "idle direct READ pages: \\d+ -> \\d+ resident bytes",
+          "private READ receipts \\[1, 1, 1, 1, 1\\]; hot prefix \\d+ bytes; enters \\[1, 1, 1, 1, 1\\]",
+          "direct READ page publication: \\d+ confirmed bytes moved; \\d+ old bytes recycled",
+          "cached private READV: iovcnt \\[1, 2, 2, 2, 2\\], SQE \\[1, 1, 1, 1, 1\\], CQE \\[1, 1, 1, 1, 1\\], enters \\[1, 1, 1, 1, 1\\]"
+        ]
+      },
+      {
+        "name": "large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "full": "transport::io_uring::tests::inline::group::partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1"
+        },
+        "patterns": [
+          "retirement case=one-consumed CQE=Some\\(67108864\\) recycled_bytes=[1-9][0-9]* warm_unmap_failures=1 new_unmap_failures=0 locally_drained=false retained_bytes=67108864",
+          "retirement case=zero-enter CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864",
+          "retirement case=rejected-push CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864"
+        ]
+      },
+      {
+        "name": "direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "full": "transport::io_uring::tests::inline::group::rollback::direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "full": "transport::io_uring::tests::inline::group::rollback::mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "cached_scalar_readv_respects_the_device_offset_alignment",
+        "full": "transport::io_uring::tests::inline::group::cached_scalar_readv_respects_the_device_offset_alignment",
+        "env": {},
+        "patterns": [
+          "cached direct READV fallback: iovcnt \\[1, 2, 1\\], one SQE/CQE each"
+        ]
+      }
+    ]
+  },
+  "distributed": {
+    "sha": "c032c2a4b07d9bc0714fd048ebacb7ea3d07cc74",
+    "original": "13131e679866e17d8a9a25962594e8b132a09324",
+    "tests": [
+      {
+        "name": "large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1",
+          "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+        },
+        "patterns": [
+          "idle direct READ pages: \\d+ -> \\d+ resident bytes",
+          "private READ receipts \\[1, 1, 1, 1, 1\\]; distributed whole pages; enters \\[1, 1, 1, 1, 1\\]",
+          "direct READ page publication: \\d+ confirmed bytes moved; \\d+ old bytes recycled",
+          "idle direct READ pages: 67108864 -> 29360128 resident bytes"
+        ]
+      },
+      {
+        "name": "large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "full": "transport::io_uring::tests::inline::group::partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1"
+        },
+        "patterns": [
+          "retirement case=one-consumed CQE=Some\\(67108864\\) recycled_bytes=[1-9][0-9]* warm_unmap_failures=1 new_unmap_failures=0 locally_drained=false retained_bytes=67108864",
+          "retirement case=zero-enter CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864",
+          "retirement case=rejected-push CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864"
+        ]
+      },
+      {
+        "name": "direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "full": "transport::io_uring::tests::inline::group::rollback::direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "full": "transport::io_uring::tests::inline::group::rollback::mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "drained_private_slot_reclaims_pages_in_each_quarter",
+        "full": "transport::io_uring::pool::tests::drained_private_slot_reclaims_pages_in_each_quarter",
+        "env": {},
+        "patterns": [
+          "discarded bytes by quarter, residue 0: \\[\\d+, \\d+, \\d+, \\d+\\]",
+          "discarded bytes by quarter, residue 4096: \\[\\d+, \\d+, \\d+, \\d+\\]"
+        ]
+      }
+    ]
+  },
+  "distributed_half": {
+    "sha": "93abc78c726423bd8308a0dbb6f4cfc2920dc48d",
+    "original": "71853aff0f876d47e014dce6a53f4de8e1a81891",
+    "tests": [
+      {
+        "name": "large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_negative_cqe_preserves_the_entire_destination",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1",
+          "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+        },
+        "patterns": [
+          "idle direct READ pages: \\d+ -> \\d+ resident bytes",
+          "private READ receipts \\[1, 1, 1, 1, 1\\]; distributed whole pages; enters \\[1, 1, 1, 1, 1\\]",
+          "direct READ page publication: \\d+ confirmed bytes moved; \\d+ old bytes recycled",
+          "idle direct READ pages: 67108864 -> 33554432 resident bytes"
+        ]
+      },
+      {
+        "name": "large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "full": "transport::io_uring::tests::inline::group::large_direct_read_with_failed_scratch_unmap_retains_admission_and_mapping",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "full": "transport::io_uring::tests::inline::group::partial_direct_read_with_failed_unmap_keeps_every_owner",
+        "env": {
+          "ORBITE_REQUIRE_PAGE_MOVE": "1"
+        },
+        "patterns": [
+          "retirement case=one-consumed CQE=Some\\(67108864\\) recycled_bytes=[1-9][0-9]* warm_unmap_failures=1 new_unmap_failures=0 locally_drained=false retained_bytes=67108864",
+          "retirement case=zero-enter CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864",
+          "retirement case=rejected-push CQE=None recycled_bytes=0 warm_unmap_failures=0 new_unmap_failures=1 locally_drained=false retained_bytes=67108864"
+        ]
+      },
+      {
+        "name": "direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "full": "transport::io_uring::tests::inline::group::rollback::direct_read_preflight_and_unsubmitted_suffix_report_retirement",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "full": "transport::io_uring::tests::inline::group::rollback::mismatched_cached_mapping_failure_identifies_its_preflight_owner",
+        "env": {},
+        "patterns": []
+      },
+      {
+        "name": "drained_private_slot_reclaims_pages_in_each_quarter",
+        "full": "transport::io_uring::pool::tests::drained_private_slot_reclaims_pages_in_each_quarter",
+        "env": {},
+        "patterns": [
+          "discarded bytes by quarter, residue 0: \\[\\d+, \\d+, \\d+, \\d+\\]",
+          "discarded bytes by quarter, residue 4096: \\[\\d+, \\d+, \\d+, \\d+\\]"
+        ]
+      }
+    ]
+  }
+}
