@@ -53,13 +53,26 @@ fn partial_direct_read_with_failed_unmap_keeps_every_owner() -> Result<()> {
 #[cfg(not(any(feature = "cuda", feature = "rdma")))]
 fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
     use crate::platform::numa::{NATIVE, Numa};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-    static FAIL: Numa = Numa {
-        unmap: |_, _| {
-            CALLS.fetch_add(1, Ordering::SeqCst);
-            Err(Error::Io(std::io::Error::from_raw_os_error(libc::EIO)))
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static WARM_FAILURES: AtomicUsize = AtomicUsize::new(0);
+    static NEW_FAILURES: AtomicUsize = AtomicUsize::new(0);
+    fn fail(counter: &AtomicUsize) -> Result<()> {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Err(Error::Io(std::io::Error::from_raw_os_error(libc::EIO)))
+    }
+    static WARM: Numa = Numa {
+        unmap: |address, length| {
+            if ARMED.load(Ordering::SeqCst) {
+                fail(&WARM_FAILURES)
+            } else {
+                (NATIVE.unmap)(address, length)
+            }
         },
+        ..NATIVE
+    };
+    static NEW: Numa = Numa {
+        unmap: |_, _| fail(&NEW_FAILURES),
         ..NATIVE
     };
     let Some(dir) = directory("ORBITE_EXT4_DIR") else {
@@ -70,7 +83,18 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
     }
     const SIZE: usize = 64 << 20;
     let (mut f, trace, start) = direct_fixture(&dir, &vec![0x39; SIZE], true)?;
+    let set_mapping_ops = |f: &mut Fixture, ops: &'static Numa| {
+        Arc::get_mut(&mut f.engine)
+            .unwrap()
+            .io_uring
+            .as_mut()
+            .unwrap()
+            .mappings = ops;
+    };
     if partial.is_some() {
+        // Mappings keep the table they were allocated with. A full CQE may
+        // recycle destination pages and swap the new spare with the warm prefix.
+        set_mapping_ops(&mut f, &WARM);
         assert!(
             f.run(TransferOp::Read, &[f.request(start, 0, SIZE)])?
                 .is_complete()
@@ -78,12 +102,9 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
         assert_eq!(trace.lock().unwrap().pushes, [1]);
         *trace.lock().unwrap() = Trace::default();
     }
-    Arc::get_mut(&mut f.engine)
-        .unwrap()
-        .io_uring
-        .as_mut()
-        .unwrap()
-        .mappings = &FAIL;
+    ARMED.store(true, Ordering::SeqCst);
+    set_mapping_ops(&mut f, &NEW);
+    let recycled_before = task::RECYCLED_BY_MOVE.load(Ordering::Relaxed);
     let expected_receipts = match partial {
         Some("rejected-push") => {
             trace.lock().unwrap().reject_push = Some((1, libc::ENOSPC));
@@ -100,6 +121,10 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
         None => 1,
         Some(other) => panic!("unknown partial unmap scenario: {other}"),
     };
+    let (receipt_sender, receipt) = std::sync::mpsc::sync_channel(1);
+    let (resume, released) = std::sync::mpsc::sync_channel(1);
+    resume.send(()).unwrap();
+    trace.lock().unwrap().hold_read_receipt = Some((receipt_sender, released));
     let mut batch = f.engine.submit_async(
         TransferOp::Read,
         &f.segment,
@@ -109,11 +134,28 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
     )?;
     let state = batch.wait(TIMEOUT)?;
     let task = batch.task_status(0)?;
+    let native_bytes = receipt.try_recv().ok();
+    assert_eq!(native_bytes, (expected_receipts == 1).then_some(SIZE));
+    let recycled = task::RECYCLED_BY_MOVE.load(Ordering::Relaxed) - recycled_before;
+    let warm_failed = usize::from(partial.is_some() && recycled > 0);
+    let failures = || {
+        (
+            WARM_FAILURES.load(Ordering::SeqCst),
+            NEW_FAILURES.load(Ordering::SeqCst),
+        )
+    };
+    assert_eq!(failures(), (warm_failed, 1 - warm_failed));
+    if partial == Some("one-consumed") && std::env::var_os("ORBITE_REQUIRE_PAGE_MOVE").is_some() {
+        assert!(recycled > 0, "one-consumed requires a real page recycle");
+    }
     assert!(!state.locally_drained && !task.locally_drained);
     assert_eq!((state.completed_tasks, state.transferred_bytes), (0, 0));
     assert!(matches!(
         task.failure.unwrap().error,
-        Error::Unquiesced { .. }
+        Error::Unquiesced {
+            operation: "staging host munmap",
+            code: libc::EIO
+        }
     ));
     assert!(matches!(batch.free(), Err(Error::BatchBusy)));
     drop(batch);
@@ -127,7 +169,10 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
         // A consumed entry whose completion cannot retire keeps the whole ring.
         assert_eq!(observed.alive.upgrade().is_some(), expected_receipts == 1);
         assert_eq!(observed.pushes, [1]);
-        assert_eq!(observed.submits, usize::from(partial != Some("rejected-push")));
+        assert_eq!(
+            observed.submits,
+            usize::from(partial != Some("rejected-push"))
+        );
         assert_eq!(observed.reaps, expected_receipts);
     }
     assert!(f.memory.read(start, &mut [0]).is_err());
@@ -149,12 +194,20 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
                 ..
             })
         ));
-        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(failures(), (warm_failed, 1 - warm_failed));
     }
     assert!(matches!(
         f.engine.close_file_segment(&f.segment, Duration::ZERO),
         Err(Error::Timeout)
     ));
+    eprintln!(
+        "retirement case={} CQE={native_bytes:?} recycled_bytes={recycled} warm_unmap_failures={} new_unmap_failures={} locally_drained={} retained_bytes={}",
+        partial.unwrap_or("cold"),
+        failures().0,
+        failures().1,
+        task.locally_drained,
+        file.pageable_bytes
+    );
     Ok(())
 }
 
