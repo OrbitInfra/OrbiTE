@@ -53,6 +53,9 @@ impl IoUringTransport {
     pub(crate) fn available(&self) -> bool {
         *self.available.get_or_init(|| (self.create)(2).is_ok())
     }
+    pub(crate) fn uses_private_read(&self, length: usize) -> bool {
+        !self.pool.enabled && length >= task::READ_PREFIX_BYTES
+    }
     pub(crate) fn stats(&self) -> IoUringStats {
         self.pool.stats()
     }

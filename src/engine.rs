@@ -1165,8 +1165,9 @@ impl TransferEngine {
     }
     /// Registers owned host bytes, preparing configured host Direct RDMA MRs
     /// in every usable context, including paused ports, before exposing the range.
-    /// A CPU-only Linux file engine can move a large local-only allocation to
-    /// private pages during registration. Use the returned range's base address.
+    /// A CPU-only Linux file engine can move large local-only allocations to
+    /// private pages when its staging configuration and byte budgets admit a
+    /// large direct read. Use the returned range's base address.
     ///
     /// # Errors
     /// Returns [`Error::SourceClosed`] after source fencing, [`Error::InvalidRange`]
@@ -1210,16 +1211,20 @@ impl TransferEngine {
                     target_os = "linux"
                 ))]
                 {
-                    HostMemory::for_file_registration(bytes, permission, self.io_uring.is_some())
+                    let max_read = bytes
+                        .len()
+                        .min(self.config.max_transfer_bytes)
+                        .min(self.config.max_inflight_bytes);
+                    if permission == Permission::LocalOnly
+                        && self
+                            .io_uring
+                            .as_ref()
+                            .is_some_and(|transport| transport.uses_private_read(max_read))
+                    {
+                        return HostMemory::for_file_registration(bytes);
+                    }
                 }
-                #[cfg(not(all(
-                    feature = "io-uring",
-                    not(any(feature = "cuda", feature = "rdma")),
-                    target_os = "linux"
-                )))]
-                {
-                    HostMemory::new(bytes)
-                }
+                HostMemory::new(bytes)
             },
             |memory| self.register_native(memory),
         )

@@ -575,8 +575,7 @@ impl Task {
         // even when its CQE reports a shorter prefix. Keep that write private.
         let protect = request.lease.is_direct_read(operation, &file);
         if protect
-            && !transport.pool.enabled
-            && request.length >= READ_PREFIX_BYTES
+            && transport.uses_private_read(request.length)
             && READ_PREFIX_BYTES % staging_alignment == 0
         {
             let (private, memory, file) =

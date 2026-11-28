@@ -310,14 +310,7 @@ impl HostMemory {
         target_os = "linux"
     ))]
     #[allow(unsafe_code)]
-    pub(crate) fn for_file_registration(
-        bytes: Box<[u8]>,
-        permission: Permission,
-        enabled: bool,
-    ) -> Result<Self> {
-        if !enabled || permission != Permission::LocalOnly || bytes.len() < 64 << 20 {
-            return Self::new(bytes);
-        }
+    pub(crate) fn for_file_registration(bytes: Box<[u8]>) -> Result<Self> {
         let length = bytes.len();
         let Ok(mapping) =
             crate::platform::numa::MappedMemory::anonymous(length, &crate::platform::numa::NATIVE)
