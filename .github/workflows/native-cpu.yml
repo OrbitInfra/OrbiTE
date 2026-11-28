@@ -1,4 +1,4 @@
-name: Repeat protected single READ with historical CPU controls
+name: Compare exact huge-page advice on a protected single direct READ
 on:
   workflow_dispatch:
 permissions:
@@ -6,19 +6,9 @@ permissions:
 jobs:
   matched:
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - slot: stable-first
-            first: stable
-            second: 1.85.0
-          - slot: msrv-first
-            first: 1.85.0
-            second: stable
+    timeout-minutes: 120
     env:
-      RUNNER_SLOT: ${{ matrix.slot }}
+      RUNNER_SLOT: exact-single-host
       CC: gcc
       CXX: g++
       LIBCLANG_PATH: /usr/lib/llvm-18/lib
@@ -68,92 +58,60 @@ jobs:
           .github/scripts/install-native-deps.sh cmake g++ git curl time strace python3-dev libgoogle-glog-dev libgflags-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libibverbs-dev libcurl4-openssl-dev libssl-dev libcli11-dev liburing-dev clang-18 libclang-18-dev
           python3 tests/reference/run.py --fetch-reference --output "$RUNNER_TEMP/oracle"
           python3 -I -B tests/reference/test_manifest.py "$RUNNER_TEMP/oracle/manifest.json"
-      - name: Build the frozen caller and protected READV owners on the first compiler
-        id: build_first
-        if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
+      - name: Build frozen public callers and verify exact geometry on 1.85.0
         env:
-          JOB_TOOLCHAIN: ${{ matrix.first }}
+          JOB_TOOLCHAIN: "1.85.0"
         run: |
-          set -euo pipefail
           rustup toolchain install "$JOB_TOOLCHAIN" --profile minimal
-          out="$RUNNER_TEMP/readv2-$JOB_TOOLCHAIN/receipts"
-          mkdir -p "$out"
-          cp "$RUNNER_TEMP/receipts/"* "$out/"
           python3 -B benches/readv2_hosted.py build
-      - name: Test for the historical CPU regression with both frozen public references
-        id: screen
-        if: ${{ !cancelled() && steps.build_first.outcome == 'success' }}
+          python3 -B benches/exact_pages.py controls
+      - name: Short matched direct READ on 1.85.0
         env:
-          JOB_TOOLCHAIN: ${{ matrix.first }}
-        run: python3 -B benches/readv2_screen.py
-      - name: Measure first compiler with the frozen public callers
-        if: ${{ !cancelled() && steps.screen.outputs.reproduced == 'true' }}
+          JOB_TOOLCHAIN: "1.85.0"
+        run: python3 -B benches/exact_pages.py screen
+      - name: Build frozen public callers and verify exact geometry on stable
         env:
-          JOB_TOOLCHAIN: ${{ matrix.first }}
+          JOB_TOOLCHAIN: "stable"
         run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/readv2-$JOB_TOOLCHAIN/receipts"
-          python3 -B benches/readv2_hosted.py controls
-          python3 -B benches/readv2_hosted.py measure
-          python3 -B benches/readv2_replay.py "$out" formal > "$out/recalculated.json"
+          rustup toolchain install "$JOB_TOOLCHAIN" --profile minimal
+          python3 -B benches/readv2_hosted.py build
+          python3 -B benches/exact_pages.py controls
+      - name: Short matched direct READ on stable
+        env:
+          JOB_TOOLCHAIN: "stable"
+        run: python3 -B benches/exact_pages.py screen
+      - name: Decide whether the paired profile warrants a full measurement
+        id: decide
+        run: python3 -B benches/exact_pages.py decide
+      - name: Full matched comparison on 1.85.0
+        if: steps.decide.outputs.formal == 'true'
+        env:
+          JOB_TOOLCHAIN: "1.85.0"
+        run: python3 -B benches/exact_pages.py formal
+      - name: Full matched comparison on stable
+        if: steps.decide.outputs.formal == 'true'
+        env:
+          JOB_TOOLCHAIN: "stable"
+        run: python3 -B benches/exact_pages.py formal
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: readv2-${{ matrix.slot }}-${{ matrix.first }}
-          path: ${{ runner.temp }}/readv2-${{ matrix.first }}/receipts/
-          if-no-files-found: warn
-      - name: Retire temporary first compiler build outputs
-        if: always()
-        env:
-          JOB_TOOLCHAIN: ${{ matrix.first }}
+          name: exact-private-read-pages
+          path: |
+            ${{ runner.temp }}/readv2-1.85.0/receipts/
+            ${{ runner.temp }}/readv2-stable/receipts/
+            ${{ runner.temp }}/receipts/
+          if-no-files-found: error
+      - name: Require complete protection and matching receipts
         run: |
           python3 -B - <<'PYCODE'
-          import os, shutil
           from pathlib import Path
-          path = Path(os.environ["RUNNER_TEMP"]) / ("readv2-" + os.environ["JOB_TOOLCHAIN"])
-          for target in path.glob("target-*"):
-              if target.is_dir() and not target.is_symlink():
-                  shutil.rmtree(target)
+          import json, os
+          root=Path(os.environ["RUNNER_TEMP"])
+          for tc in ["1.85.0","stable"]:
+              d=root/("readv2-"+tc)/"receipts"
+              assert not json.loads((d/"control-failures.json").read_text())
+              decision=json.loads((d/"decision.json").read_text())
+              if decision["formal"]:
+                  assert json.loads((d/"formal.json").read_text())["results"]["candidate"]["passed"]
           PYCODE
-      - name: Build the frozen caller and protected READV owners on the second compiler
-        id: build_second
-        if: ${{ !cancelled() && steps.screen.outputs.reproduced == 'true' }}
-        env:
-          JOB_TOOLCHAIN: ${{ matrix.second }}
-        run: |
-          set -euo pipefail
-          rustup toolchain install "$JOB_TOOLCHAIN" --profile minimal
-          out="$RUNNER_TEMP/readv2-$JOB_TOOLCHAIN/receipts"
-          mkdir -p "$out"
-          cp "$RUNNER_TEMP/receipts/"* "$out/"
-          python3 -B benches/readv2_hosted.py build
-      - name: Measure second compiler with the frozen public callers
-        if: ${{ !cancelled() && steps.build_second.outcome == 'success' }}
-        env:
-          JOB_TOOLCHAIN: ${{ matrix.second }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/readv2-$JOB_TOOLCHAIN/receipts"
-          python3 -B benches/readv2_hosted.py controls
-          python3 -B benches/readv2_hosted.py measure
-          python3 -B benches/readv2_replay.py "$out" formal > "$out/recalculated.json"
-      - uses: actions/upload-artifact@v7.0.2
-        if: ${{ always() && steps.screen.outputs.reproduced == 'true' }}
-        with:
-          name: readv2-${{ matrix.slot }}-${{ matrix.second }}
-          path: ${{ runner.temp }}/readv2-${{ matrix.second }}/receipts/
-          if-no-files-found: warn
-  verdict:
-    runs-on: ubuntu-24.04
-    needs: matched
-    if: always()
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v5
-        with:
-          pattern: readv2-*
-          path: ${{ runner.temp }}/comparisons
-      - name: Apply frozen baselines and the hot buffer memory limit
-        run: python3 -B benches/readv2_repeat_status.py "$RUNNER_TEMP/comparisons"

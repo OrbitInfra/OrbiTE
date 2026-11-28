@@ -13,7 +13,7 @@ SIZE = 64 << 20
 COLD = 36 << 20
 LIMITS = {"goodput_GiB_s": (.95, "min"), "p99_ms": (1.05, "max"), "cpu_ns_per_byte": (1.10, "max"), "peak_rss_MiB": (1.10, "max")}
 PHASES = ("setup","first_enter","second","drain","publish","retire")
-BUILDS=("fixed","warm64","old_reclaim","parent","candidate","distributed","distributed_half")
+BUILDS=("fixed","warm64","parent","candidate")
 CALLER = "0d57f95fe70468e8bd1fa9f886cf9b03b46ed6a5"
 FROZEN = "e1ea5d31bb5e46ff2df9f90e7c2fbaf52fcdee8c"
 FAULTS = ("large_direct_read_after_truncate_publishes_only_the_confirmed_prefix", "large_direct_read_with_negative_cqe_preserves_the_entire_destination", "large_direct_read_uses_device_alignment_when_huge_alignment_is_unavailable")
@@ -148,9 +148,11 @@ def controls(root,tmp,ext,out,plan,tc):
             name=test["name"];full=test["full"]
             cfg={"ORBITE_REQUIRE_IO_URING":"1","ORBITE_EXT4_DIR":str(ext),"ORBITE_TMPFS_DIR":"/dev/shm","CARGO_TARGET_DIR":str(tmp/("target-"+src)),**opts,**test.get("env",{})}
             cmd=["cargo","+"+tc,"test","--release","--locked","--features","io-uring","--lib","--","--exact",full,"--nocapture","--test-threads=1"]
-            proc=subprocess.run(cmd,cwd=tmp/src,env=env(**cfg),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+            if test.get("ignored"):
+                cmd.append("--ignored")
+            proc=subprocess.run(cmd,cwd=tmp/(src+"-controls"),env=env(**cfg),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
             (out/f"fault-{group}-{name}.log").write_text(proc.stdout)
-            save(out/f"fault-{group}-{name}.json",{"command":cmd,"environment":cfg,"returncode":proc.returncode,"patterns":test.get("patterns",[])})
+            save(out/f"fault-{group}-{name}.json",{"command":cmd,"environment":cfg,"returncode":proc.returncode,"patterns":test.get("patterns",[]),"test_commit":output("git","rev-parse","HEAD",cwd=tmp/(src+"-controls"))})
             try:
                 proc.check_returncode()
                 ends=re.findall(r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;",proc.stdout)
