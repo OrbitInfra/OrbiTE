@@ -49,13 +49,13 @@ impl Bounce {
         let capacity = length.checked_add(HUGE_PAGE).ok_or(Error::InvalidRange)?;
         let mapping = crate::platform::numa::MappedMemory::anonymous(capacity, native)?;
         let base = mapping.address;
-        let raw = base.as_ptr().cast::<libc::c_void>();
-        let offset = destination.wrapping_sub(raw as usize) % HUGE_PAGE;
+        let offset = destination.wrapping_sub(base.as_ptr() as usize) % HUGE_PAGE;
         // SAFETY: offset is strictly less than the extra space reserved above.
         let ptr = unsafe { base.cast::<u8>().add(offset) };
-        // SAFETY: raw and capacity are the entire private mapping. Uniform advice
-        // keeps this payload in one VMA even when its PMD offset is nonzero.
-        unsafe { libc::madvise(raw, capacity, libc::MADV_HUGEPAGE) };
+        // SAFETY: ptr and length cover the private, page-aligned direct I/O range.
+        // Keep the payload in one VMA for page publication. Its unused alignment
+        // padding must not be populated as part of the first or last huge page.
+        unsafe { libc::madvise(ptr.as_ptr().cast(), length, libc::MADV_HUGEPAGE) };
         Ok(Self {
             ptr,
             storage: Allocation::Mapping(std::mem::ManuallyDrop::new(Box::new(mapping))),
