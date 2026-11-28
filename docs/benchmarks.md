@@ -659,6 +659,35 @@ also passed on both hosts. The 32 MiB variant peaked at 355.48–355.60 MiB and
 reduced RSS by 32.04–33.78 MiB relative to full reuse. Those results cover
 this storage profile. [Four matched host/toolchain trials](https://github.com/OrbitInfra/OrbiTE/actions/runs/46083558700)
 
+Another run selected hosts using the original 36 MiB reclaim and both frozen
+references. On the boot where both references exceeded 6.3 GiB/s, the old
+implementation exceeded its CPU ceiling by 1.77 ms with stable and 1.79 ms
+with Rust 1.85. Of the three candidates, reclaiming 32 MiB used the least
+CPU on that boot. Each cell below shows its measurement and the tighter limit
+from the two references.
+
+| Compiler | Goodput / minimum (GiB/s) | p99 / maximum (ms) | CPU / maximum (ns/B) | Peak RSS / maximum (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| stable | 4.792 / 6.348 | 14.681 / 14.382 | 0.16578 / 0.14646 | 357.35 / 355.84 |
+| Rust 1.85 | 4.690 / 6.372 | 15.335 / 11.822 | 0.16574 / 0.14577 | 357.38 / 355.76 |
+
+The residual CPU excess was 1.30 and 1.34 ms per read. All three candidates
+passed their native short-read, late-error and retirement controls on this
+boot. All three missed the CPU ceiling on both toolchains. [Public trials, raw samples and fault controls](https://github.com/OrbitInfra/OrbiTE/actions/runs/46171252779)
+
+One remaining source of resident memory was the alignment space beside the
+64 MiB payload. On another x86 host the 32 MiB reclaim implementation had
+2 MiB resident outside the payload at the first full CQE for three nonzero
+address offsets. After native page exchange that space was already nonresident.
+Applying the huge-page advice only to the payload reduced the outside amount
+to zero at both points. Each compiler confirmed eight native exchanges and
+passed the short-read, late-error and retirement controls. In a three-process,
+20-sample screen, the modified implementation used 0.16434 ns/B on stable and
+0.16674 ns/B on Rust 1.85. Both exceeded their same-host CPU limits and missed
+throughput and p99. Peak RSS was within 110% of both references. It fell by
+31.93 and 31.97 MiB against full reuse, respectively. These short trials did
+not advance to the 100-sample comparison. [Native page residency, matched screen and raw samples](https://github.com/OrbitInfra/OrbiTE/actions/runs/46176610998)
+
 #### Consumer file vectors
 
 An x86-64 ext4 comparison on `ad18ae1` used the public

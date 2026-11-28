@@ -234,9 +234,12 @@ Done:
   met the RSS target and increased CPU per byte and p99 on all four pairs.
   With one native READ, [CPU and fault counters](benchmarks.md#cpu-budget-for-a-single-native-read)
   traced the excess CPU to making reclaimed private pages writable in the first
-  submission. Explicit prepopulation moved the faults into preparation.
-  This step requires a protected implementation within all four limits against
-  both frozen references.
+  submission. On the host where the frozen references exceeded 6.3 GiB/s,
+  reclaiming 32 MiB left 1.30 ms (stable) and 1.34 ms (Rust 1.85) of CPU
+  excess per read. The two-iovec and distributed 36 MiB alternatives also
+  missed the CPU limit. Limiting huge-page advice to the payload eliminated
+  2 MiB of transient alignment padding on x86. The 64 MiB workload still
+  missed its CPU and latency limits on both compilers.
   The [external-vector controls](qualification.md#local-file-segments) cover
   a separate consumer shape with independent registrations and a readable tail.
 
