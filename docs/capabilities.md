@@ -94,7 +94,9 @@ exercise this rule across independent registrations, including unregistration
 while a real completion is held. For explicit padding, a direct host READ
 advances over the gap in its private buffer. The public 64 MiB direct READ
 still misses its performance limits. The [single- and two-extent measurements](benchmarks.md#preparing-reclaimed-pages)
-report the separate submission and publication costs.
+report the submission and publication costs. The
+[single-read CPU budget](benchmarks.md#cpu-budget-for-a-single-native-read)
+compares resident and reclaimed scratch pages.
 [CPU benchmark and fault fixtures](benchmarks.md) cover verified size/batch
 sweeps and the software backend lifetime matrix. They add no hardware
 qualification; GPU/RDMA/GDS installed fault fixtures remain queued.

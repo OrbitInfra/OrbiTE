@@ -607,6 +607,58 @@ assign time to individual kernel functions. A slower host measured 2.53 ms
 per split READ over the same intervals, with workers visible in 179 of 180
 reads. [Fast host and per-thread receipts](https://github.com/OrbitInfra/OrbiTE/actions/runs/46028818524) · [Independent repeat on a slower host](https://github.com/OrbitInfra/OrbiTE/actions/runs/46028135735)
 
+#### CPU budget for a single native read
+
+On the two Rust 1.85 hosts in the [single-extent comparison](https://github.com/OrbitInfra/OrbiTE/actions/runs/46015619248),
+fixed OrbiTE and frozen TENT imposed CPU ceilings of 9.981 and 9.566 ms per
+64 MiB READ. The protected single extent used 11.630 and 11.264 ms. In the
+instrumented process nearest the median public CPU on each host, the first
+submission used 10.827 and 10.454 ms. Reaping its CQE cost 0.067 and 0.069 ms.
+Publication and retirement each used less than 0.19 ms. The frozen references
+report the cost of the whole operation.
+
+A second pair of x86 machines ran hot, reclaimed and explicitly populated
+mappings in the same binary. On Rust 1.85 the uninstrumented whole-process
+CPU for each 64 MiB read was:
+
+| Host | All pages hot (ms) | 36 MiB reclaimed (ms) | Tighter CPU ceiling (ms) | Excess (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Ran 1.85 first | 7.507 | 11.408 | 9.552 | 1.855 |
+| Ran 1.85 second | 7.443 | 11.262 | 9.506 | 1.756 |
+
+Reclaiming the pages cost 3.82–3.90 ms against 2.05–2.06 ms of available
+headroom. In separate instrumented runs, the first `io_uring_enter` gained
+3.72–3.87 ms of process CPU, including 3.64–3.89 ms of system CPU. It
+incurred 18 additional minor faults and zero major faults per read.
+Explicitly populating the pages before submission moved all 18 faults and
+3.77–3.93 ms out of that syscall at a cost of 3.81–3.91 ms in preparation.
+These counters locate the cost in making cold pages writable. Sampling
+individual kernel functions was unavailable on these hosts. [Public timings and fault accounting](https://github.com/OrbitInfra/OrbiTE/actions/runs/46082322232)
+
+A single-SQE x86 control read a preallocated ext4 file into 2 MiB-aligned
+private memory. With 36 MiB reclaimed from the tail, it used 9.93 ms of CPU
+and took 13.89 ms wall time from submission through completion. Spreading
+that reclamation across the buffer used 10.08 ms and took 12.36 ms. Both
+incurred 18 minor faults per read. Using base pages for the cold tail raised
+the count to 9,216 and the CPU time to 14.18 ms. A fully resident buffer used
+6.29 ms. These are kernel-path controls; the public comparisons also cover
+admission, publication and retirement. [Native geometry and raw samples](https://github.com/OrbitInfra/OrbiTE/actions/runs/46082069262)
+
+A physically reclaimed shmem scratch mapping used 17.02 ms of CPU from
+submission to completion and incurred 9,216 minor faults. The anonymous
+mapping with the same cold footprint used 9.83 ms and incurred 18. The shmem
+control verified hole-punched blocks and nonresident pages before each read.
+Both placements used one direct read and checked all bytes. [Private backing comparison](https://github.com/OrbitInfra/OrbiTE/actions/runs/46083840122)
+
+Three implementations kept a single native completion. One split the private
+mapping into two adjacent iovecs in the same READV. Two others kept one iovec
+and reclaimed either 36 or 32 MiB across the mapping. On two hosts where both
+frozen references ran at 0.55–0.56 GiB/s, all three met the throughput, p99,
+CPU and RSS limits on both compilers. The previous single-iovec implementation
+also passed on both hosts. The 32 MiB variant peaked at 355.48–355.60 MiB and
+reduced RSS by 32.04–33.78 MiB relative to full reuse. Those results cover
+this storage profile. [Four matched host/toolchain trials](https://github.com/OrbitInfra/OrbiTE/actions/runs/46083558700)
+
 #### Consumer file vectors
 
 An x86-64 ext4 comparison on `ad18ae1` used the public

@@ -813,6 +813,13 @@ when the ring was created in a warmup. For the 64 MiB scalar experiment,
 the [paired ext4 controls](benchmarks.md#preparing-reclaimed-pages) check
 the destination and guards after truncation and late errors, and measure
 the four performance limits separately against fixed OrbiTE and frozen TENT.
+A separate [x86 mapping-retirement control](https://github.com/OrbitInfra/OrbiTE/actions/runs/46085081065)
+ran the same production sources as the four single-submission trials.
+Both Rust toolchains passed all 31 cases. A full 64 MiB CQE exchanged pages
+before retirement of the old mapping failed. The owner retained its file,
+destination loan and 64 MiB charge. In the pre-submit cases the new mapping
+failed retirement and no SQE was consumed. The test tags both mappings before
+warmup so the failure follows the mapping actually retired.
 
 `cargo test --locked --lib segment::file::tests` uses real temporary files.
 It checks shared and stale handles, cached size and refresh after resize,

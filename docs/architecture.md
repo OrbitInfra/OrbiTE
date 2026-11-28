@@ -400,7 +400,9 @@ In the [scalar READ experiment](benchmarks.md#preparing-reclaimed-pages),
 one logical READ issues one or two native reads into the same private
 allocation. Publication waits for every submitted extent to drain. A short
 read publishes only the contiguous confirmed prefix, and a negative result
-preserves the entire destination.
+preserves the entire destination. The
+[single-read controls](benchmarks.md#cpu-budget-for-a-single-native-read)
+also exercise one CQE for a contiguous range described by one or two iovecs.
 The real-ring control
 `aligned_file_batches_use_one_ring_and_only_direct_reads_require_scratch`
 checks allocation failure before submission, bytes, guards and ring count.

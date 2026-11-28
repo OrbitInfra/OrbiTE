@@ -232,8 +232,11 @@ Done:
   found that splitting saved 3.05–3.23 ms of elapsed time per READ but added
   0.52–1.09 ms of process CPU. Moving 12 MiB of cold pages to the first extent
   met the RSS target and increased CPU per byte and p99 on all four pairs.
-  The step remains open until a
-  protected implementation meets all four limits against both frozen references.
+  With one native READ, [CPU and fault counters](benchmarks.md#cpu-budget-for-a-single-native-read)
+  traced the excess CPU to making reclaimed private pages writable in the first
+  submission. Explicit prepopulation moved the faults into preparation.
+  This step requires a protected implementation within all four limits against
+  both frozen references.
   The [external-vector controls](qualification.md#local-file-segments) cover
   a separate consumer shape with independent registrations and a readable tail.
 
