@@ -23,13 +23,7 @@ fn failed_idle_unmap_keeps_reserved_bytes_after_eviction_and_last_drop() -> Resu
         let before = CALLS.load(Ordering::SeqCst);
         assert_eq!(pool.stats().idle_read_bytes, bytes);
         if stage == "admission" {
-            assert!(matches!(
-                pool.charge(1),
-                Err(Error::Unquiesced {
-                    code: libc::EIO,
-                    ..
-                })
-            ));
+            assert!(matches!(pool.charge(1), Err(Error::Unavailable(_))));
         }
         if stage != "drop" {
             for _ in 0..2 {
@@ -40,13 +34,7 @@ fn failed_idle_unmap_keeps_reserved_bytes_after_eviction_and_last_drop() -> Resu
                         ..
                     })
                 ));
-                assert!(matches!(
-                    pool.charge(1),
-                    Err(Error::Unquiesced {
-                        code: libc::EIO,
-                        ..
-                    })
-                ));
+                assert!(matches!(pool.charge(1), Err(Error::Unavailable(_))));
                 let stats = pool.stats();
                 assert_eq!((stats.pageable_bytes, stats.idle_read_bytes), (0, bytes));
             }

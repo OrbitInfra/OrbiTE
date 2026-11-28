@@ -231,13 +231,15 @@ impl Scratch {
         alignment: usize,
         direct_read: bool,
     ) -> Result<Self> {
-        if let Some(slot) = transport.pool.acquire(
-            length,
-            alignment,
-            super::pool::Access::Host,
-            super::pool::Slab::host,
-        )? {
-            return Ok(Self::Slot(slot));
+        if transport.pool.enabled {
+            if let Some(slot) = transport.pool.acquire(
+                length,
+                alignment,
+                super::pool::Access::Host,
+                super::pool::Slab::host,
+            )? {
+                return Ok(Self::Slot(slot));
+            }
         }
         let charge = transport.pool.charge(length)?;
         let buffer = Bounce::pageable(transport, length, alignment, direct_read)?;

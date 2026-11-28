@@ -168,13 +168,7 @@ fn run(case: &str) -> Result<()> {
                     ..
                 })
             ));
-            assert!(matches!(
-                pool.charge(1),
-                Err(Error::Unquiesced {
-                    code: libc::EIO,
-                    ..
-                })
-            ));
+            assert!(matches!(pool.charge(1), Err(Error::Unavailable(_))));
             assert_eq!(UNMAPS.load(Ordering::SeqCst), 1, "failed cleanup retried");
         }
         drop(batch);
@@ -250,7 +244,7 @@ fn mismatched_cached_mapping_failure_identifies_its_preflight_owner() -> Result<
     if !kernel() {
         return Ok(());
     }
-    let (mut f, trace, start) = direct_fixture(&dir, &vec![0x39; SIZE + 4 * PAGE], true)?;
+    let (mut f, trace, start) = direct_fixture(&dir, &vec![0x39; 2 * SIZE + 4 * PAGE], true)?;
     Arc::get_mut(&mut f.engine)
         .unwrap()
         .io_uring
@@ -312,5 +306,45 @@ fn mismatched_cached_mapping_failure_identifies_its_preflight_owner() -> Result<
     );
     assert_eq!(f.engine.stats()?.io_uring.unwrap().pageable_bytes, SIZE);
     assert_eq!(FAILS.load(Ordering::SeqCst), 1);
+    // This failed preflight quarantined only the preceding request's mapping.
+    // A later request for a disjoint destination needs no native retirement.
+    let retained_bytes = f.engine.stats()?.inflight_bytes;
+    let free_start = start + SIZE + 2 * PAGE;
+    for length in [PAGE, SIZE] {
+        let mut rejected = f.engine.submit_async(
+            TransferOp::Read,
+            &f.segment,
+            &[f.request(free_start, 0, length)],
+            None,
+            TIMEOUT,
+        )?;
+        let status = rejected.wait(TIMEOUT)?;
+        let task = rejected.task_status(0)?;
+        assert!(
+            status.locally_drained && task.locally_drained,
+            "unrelated {length}-byte admission retained: {task:?}"
+        );
+        assert_eq!((task.state, task.transferred_bytes), (TaskState::Failed, 0));
+        assert!(matches!(task.failure.unwrap().error, Error::Unavailable(_)));
+        rejected.free()?;
+        f.memory.read(free_start, &mut check)?;
+        assert_eq!(check, [0x9a]);
+        let stats = f.engine.stats()?;
+        assert_eq!(stats.inflight_bytes, retained_bytes);
+        assert_eq!(stats.io_uring.unwrap().pageable_bytes, SIZE);
+    }
+    let observed = trace.lock().unwrap();
+    assert_eq!(
+        (observed.setups, observed.submits, observed.reaps),
+        (0, 0, 0)
+    );
+    assert_eq!(FAILS.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        f.engine.io_uring.as_ref().unwrap().pool.close(),
+        Err(Error::Unquiesced {
+            code: libc::EIO,
+            ..
+        })
+    ));
     Ok(())
 }

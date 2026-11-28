@@ -119,6 +119,8 @@ pub(super) struct Pool {
     pub(super) enabled: bool,
 }
 
+const STAGING_UNAVAILABLE: &str = "file staging pool has an unresolved cleanup";
+
 impl Pool {
     pub(super) fn new(config: IoUringConfig, fallback_limit: usize) -> Result<Arc<Self>> {
         let size = config.slot_size()?;
@@ -269,8 +271,9 @@ impl Pool {
             .state
             .lock()
             .map_err(|_| Error::Internal("file staging lock poisoned"))?;
-        if let Some(error) = &state.fault {
-            return Err(error.for_report());
+        if state.fault.is_some() {
+            // A prior owner or the idle slot retains the fault. This request has no charge.
+            return Err(Error::Unavailable(STAGING_UNAVAILABLE));
         }
         if state.closed {
             return Err(Error::RequesterClosed);
@@ -292,7 +295,11 @@ impl Pool {
             state.read_prefix.take()
         } else {
             if state.stats.idle_read_bytes > self.fallback_limit - new_pageable {
-                state.evict_read()?;
+                // An eviction failure stays with the pool's idle slot. The new
+                // request has not obtained a charge or submitted any I/O.
+                state
+                    .evict_read()
+                    .map_err(|_| Error::Unavailable(STAGING_UNAVAILABLE))?;
             }
             None
         };

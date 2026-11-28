@@ -186,13 +186,7 @@ fn check_failed_scratch_unmap(partial: Option<&str>) -> Result<()> {
     f.memory.write(0, &[1])?;
     let pool = &f.engine.io_uring.as_ref().unwrap().pool;
     for _ in 0..2 {
-        assert!(matches!(
-            pool.charge(1),
-            Err(Error::Unquiesced {
-                code: libc::EIO,
-                ..
-            })
-        ));
+        assert!(matches!(pool.charge(1), Err(Error::Unavailable(_))));
         assert!(matches!(
             pool.close(),
             Err(Error::Unquiesced {
