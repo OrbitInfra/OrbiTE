@@ -62,6 +62,38 @@ impl Bounce {
         })
     }
 
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    #[allow(unsafe_code)]
+    pub(super) fn mapping_residency(&self) -> std::io::Result<(usize, usize, usize)> {
+        let Allocation::Mapping(owner) = &self.storage else {
+            return Err(std::io::Error::other(
+                "expected private direct read mapping",
+            ));
+        };
+        // SAFETY: sysconf reads the local page size without a user pointer.
+        let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+            .map_err(std::io::Error::other)?;
+        let start = self.ptr.as_ptr() as usize - owner.address.as_ptr() as usize;
+        let end = start + READ_PREFIX_BYTES;
+        assert!(end <= owner.length && start % page == 0 && end % page == 0);
+        let mut pages = vec![0u8; owner.length.div_ceil(page)];
+        // SAFETY: the original live mapping owns this entire range including
+        // alignment padding. mincore writes one byte per page into pages.
+        if unsafe {
+            libc::mincore(
+                owner.address.as_ptr().cast(),
+                owner.length,
+                pages.as_mut_ptr(),
+            )
+        } != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        let resident = |p: &[u8]| p.iter().filter(|v| **v & 1 != 0).count() * page;
+        let payload = resident(&pages[start / page..end / page]);
+        Ok((owner.length, payload, resident(&pages) - payload))
+    }
+
     pub(super) fn release_mapping(&mut self) -> Result<()> {
         if let Allocation::Mapping(owner) = &mut self.storage {
             owner.close()?;
@@ -376,6 +408,8 @@ impl SplitRead {
     #[allow(unsafe_code)]
     fn publish(&mut self, memory: &DmaLease, length: usize) -> Result<()> {
         if length == memory.len() {
+            #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+            self.charge.record_full_cqe_residency();
             if let Some(spare) = &self.charge.spare {
                 // SAFETY: the CQE confirmed every old destination byte is replaceable.
                 // The fresh spare and destination are exclusive private CPU mappings.
