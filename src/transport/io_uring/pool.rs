@@ -83,6 +83,10 @@ struct State {
     read_prefix: Option<Bounce>,
     #[cfg(test)]
     resident_before_discard: Option<usize>,
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    observe_mapping: bool,
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    full_cqe_mapping: Option<std::io::Result<(usize, usize, usize)>>,
     free: Vec<usize>,
     stats: IoUringStats,
     disabled: bool,
@@ -148,6 +152,29 @@ impl Pool {
             .ok_or_else(|| std::io::Error::other("missing idle read buffer"))?
             .idle_residency()?;
         Ok((before, after, discarded))
+    }
+
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    pub(super) fn observe_mapping(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .observe_mapping = true;
+    }
+
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    pub(super) fn full_and_idle_mapping(&self) -> std::io::Result<[(usize, usize, usize); 2]> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let full = state
+            .full_cqe_mapping
+            .take()
+            .ok_or_else(|| std::io::Error::other("missing full CQE footprint"))??;
+        let idle = state
+            .read_prefix
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("missing idle direct read mapping"))?
+            .mapping_residency()?;
+        Ok([full, idle])
     }
 
     pub(super) fn acquire(
@@ -329,6 +356,14 @@ pub(super) struct Charge {
 }
 
 impl Charge {
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    pub(super) fn record_full_cqe_residency(&self) {
+        let mut state = self.pool.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.observe_mapping {
+            state.full_cqe_mapping = self.prefix.as_ref().map(Bounce::mapping_residency);
+        }
+    }
+
     pub(super) fn evict_prefix(&mut self) -> Result<()> {
         if let Some(bounce) = &mut self.prefix {
             if let Err(error) = bounce.release_mapping() {

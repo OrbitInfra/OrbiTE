@@ -232,6 +232,101 @@ fn direct_fixture(
     Ok((f, trace, start))
 }
 
+#[cfg(not(any(feature = "cuda", feature = "rdma")))]
+#[test]
+fn large_direct_read_keeps_alignment_padding_nonresident() -> Result<()> {
+    check_direct_read_padding(true)
+}
+
+// Run on the parent revision with this test patch to measure both sides of the change.
+#[cfg(not(any(feature = "cuda", feature = "rdma")))]
+#[test]
+#[ignore = "paired baseline footprint recorder"]
+fn record_large_direct_read_alignment_padding() -> Result<()> {
+    check_direct_read_padding(false)
+}
+
+#[cfg(not(any(feature = "cuda", feature = "rdma")))]
+fn check_direct_read_padding(strict: bool) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    let Some(dir) = directory("ORBITE_EXT4_DIR") else {
+        return Ok(());
+    };
+    if !kernel() {
+        return Ok(());
+    }
+    const SIZE: usize = 64 << 20;
+    const PMD: usize = 2 << 20;
+    let image: Vec<_> = (0..SIZE).map(|i| ((i >> 12) ^ i) as u8).collect();
+    let (mut f, trace) = observed_at(&dir, &image, true, false, false)?;
+    f.engine.unregister_memory(&f.memory)?;
+    let span = SIZE + 2 * PMD;
+    f.memory = f
+        .engine
+        .register_memory(vec![0xa5; span].into_boxed_slice(), Permission::LocalOnly)?;
+    let base = f.memory.base_address() as usize;
+    let pool = &f.engine.io_uring.as_ref().unwrap().pool;
+    pool.observe_mapping();
+    let mut block = vec![0; 64 << 10];
+    for residue in [0, PAGE, PMD / 2, PMD - PAGE] {
+        let offset = (residue + PMD - base % PMD) % PMD;
+        let start = if offset == 0 { PMD } else { offset };
+        assert_eq!((base + start) % PMD, residue);
+        // Adjacent transfer ranges overlap across cases. Reset registered bytes for guard checks.
+        for i in (0..span).step_by(block.len()) {
+            block.fill(0xa5);
+            let n = block.len().min(span - i);
+            f.memory.write(i, &block[..n])?;
+        }
+        for cycle in 0..2 {
+            *trace.lock().unwrap() = Trace::default();
+            let moved0 = task::PUBLISHED_BY_MOVE.load(Ordering::Relaxed);
+            let recycled0 = task::RECYCLED_BY_MOVE.load(Ordering::Relaxed);
+            let full = f.run(TransferOp::Read, &[f.request(start, 0, SIZE)])?;
+            assert!(full.is_complete() && full.locally_drained);
+            assert_eq!(full.transferred_bytes, SIZE);
+            let t = trace.lock().unwrap();
+            assert_eq!(t.pushes, [1]);
+            assert_eq!((t.submits, t.reaps), (1, 1));
+            drop(t);
+            let [
+                (extent, cqe_payload, cqe_outside),
+                (idle_extent, idle_payload, idle_outside),
+            ] = pool.full_and_idle_mapping()?;
+            let published = task::PUBLISHED_BY_MOVE.load(Ordering::Relaxed) - moved0;
+            let recycled = task::RECYCLED_BY_MOVE.load(Ordering::Relaxed) - recycled0;
+            eprintln!(
+                "READ_MAPPING residue={residue} cycle={cycle} extent={extent} cqe_payload={cqe_payload} cqe_outside={cqe_outside} idle_payload={idle_payload} idle_outside={idle_outside} published={published} recycled={recycled}"
+            );
+            assert_eq!((extent, idle_extent), (SIZE + PMD, SIZE + PMD));
+            assert_eq!(
+                (cqe_payload, idle_payload),
+                (SIZE, SIZE - task::IDLE_DISCARD_BYTES)
+            );
+            assert!(cqe_outside <= PMD && idle_outside <= PMD);
+            if strict {
+                assert_eq!((cqe_outside, idle_outside), (0, 0));
+            }
+            if std::env::var_os("ORBITE_REQUIRE_PAGE_MOVE").is_some() {
+                assert!(published >= SIZE && recycled >= SIZE);
+            }
+            for i in (0..span).step_by(block.len()) {
+                let n = block.len().min(span - i);
+                f.memory.read(i, &mut block[..n])?;
+                assert!(block[..n].iter().enumerate().all(|(j, value)| {
+                    *value
+                        == if (start..start + SIZE).contains(&(i + j)) {
+                            image[i + j - start]
+                        } else {
+                            0xa5
+                        }
+                }));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn large_direct_read_with_negative_cqe_preserves_the_entire_destination() -> Result<()> {
     check_large_direct_read(None)
