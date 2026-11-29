@@ -106,29 +106,18 @@ impl Bounce {
             && self.ptr.as_ptr() as usize % HUGE_PAGE == destination % HUGE_PAGE
     }
 
-    // Leave resident PMDs between reclaimed runs so a later direct read
-    // encounters both kinds throughout its range. Skip partial PMDs at either end.
-    fn idle_discard_ranges(&self) -> impl Iterator<Item = (usize, usize)> {
-        let first = self.ptr.as_ptr().align_offset(HUGE_PAGE);
-        let units = (READ_PREFIX_BYTES - first) / HUGE_PAGE;
-        let cold = IDLE_DISCARD_BYTES / HUGE_PAGE;
-        let warm = units - cold;
-        (0..warm).map(move |index| {
-            let previous = index * cold / warm;
-            let next = (index + 1) * cold / warm;
-            let offset = first + (index + 1 + previous) * HUGE_PAGE;
-            (offset, (next - previous) * HUGE_PAGE)
-        })
+    // Trim only whole PMDs, including when the public range starts inside a PMD.
+    pub(super) fn cold_span(&self) -> (usize, usize) {
+        let end = self.ptr.as_ptr() as usize + READ_PREFIX_BYTES;
+        let aligned_end = end - end % HUGE_PAGE;
+        (aligned_end - IDLE_DISCARD_BYTES, IDLE_DISCARD_BYTES)
     }
 
     #[allow(unsafe_code)]
     pub(super) fn discard_idle_pages(&self) -> bool {
-        self.idle_discard_ranges().all(|(offset, len)| {
-            let ptr = self.ptr.as_ptr().wrapping_add(offset);
-            // SAFETY: each range contains only full PMDs in this drained,
-            // exclusively owned private mapping. No live operation references it.
-            unsafe { libc::madvise(ptr.cast(), len, libc::MADV_DONTNEED) == 0 }
-        })
+        let (start, len) = self.cold_span();
+        // SAFETY: the span is wholly inside the drained, exclusively owned scratch slot.
+        unsafe { libc::madvise(start as *mut _, len, libc::MADV_DONTNEED) == 0 }
     }
 
     #[cfg(test)]
@@ -147,13 +136,9 @@ impl Bounce {
             return Err(std::io::Error::last_os_error());
         }
         let resident = |pages: &[u8]| pages.iter().filter(|v| **v & 1 != 0).count() * page;
-        let discarded = self
-            .idle_discard_ranges()
-            .map(|(offset, length)| {
-                let first = (addr - base + offset) / page;
-                resident(&vec[first..first + length / page])
-            })
-            .sum();
+        let (cold, bytes) = self.cold_span();
+        let first = (cold - base) / page;
+        let discarded = resident(&vec[first..first + bytes / page]);
         Ok((resident(&vec), discarded))
     }
 
@@ -291,7 +276,7 @@ impl Scratch {
 // Keep at most one prefix per engine. The rest of a large scalar READ is
 // pageable and drops as soon as this request has its one CQE.
 pub(super) const READ_PREFIX_BYTES: usize = 64 << 20;
-pub(super) const IDLE_DISCARD_BYTES: usize = READ_PREFIX_BYTES / 2;
+pub(super) const IDLE_DISCARD_BYTES: usize = 34 << 20;
 #[cfg(test)]
 pub(super) static PUBLISHED_BY_MOVE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);

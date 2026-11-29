@@ -53,7 +53,7 @@ fn failed_idle_unmap_keeps_reserved_bytes_after_eviction_and_last_drop() -> Resu
 
 #[test]
 #[allow(unsafe_code)]
-fn drained_private_slot_reclaims_pages_in_each_quarter() -> Result<()> {
+fn drained_private_slot_releases_34_mib_of_whole_pages() -> Result<()> {
     const SIZE: usize = super::super::task::READ_PREFIX_BYTES;
     // SAFETY: sysconf returns the process page size without accessing user memory.
     let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
@@ -68,13 +68,12 @@ fn drained_private_slot_reclaims_pages_in_each_quarter() -> Result<()> {
         // byte per page. No other owner can change its residency during this test.
         let rc = unsafe { libc::mincore(address.cast(), SIZE, vec.as_mut_ptr()) };
         assert_eq!(rc, 0);
-        let cold: Vec<_> = vec
-            .chunks_exact(vec.len() / 4)
-            .map(|part| part.iter().filter(|v| **v & 1 == 0).count() * page)
-            .collect();
-        assert_eq!(cold.iter().sum::<usize>(), 32 << 20);
-        assert!(cold.iter().all(|n| (6 << 20..=12 << 20).contains(n)));
-        eprintln!("discarded bytes by quarter, residue {residue}: {cold:?}");
+        let end = (address as usize + SIZE) & !((2 << 20) - 1);
+        let bytes = super::super::task::IDLE_DISCARD_BYTES;
+        let start = (end - bytes - address as usize) / page;
+        assert!(vec.iter().enumerate().all(|(index, value)| {
+            (*value & 1 == 0) == (start..start + bytes / page).contains(&index)
+        }));
         buffer.release_mapping()?;
     }
     Ok(())
