@@ -1345,3 +1345,62 @@ fn group_caller_excludes_cold_direct_and_oversized_work() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn protected_scalar_reuses_one_drained_ring_and_retires_failed_ring() -> Result<()> {
+    let Some(dir) = directory("ORBITE_EXT4_DIR") else {
+        return Ok(());
+    };
+    if !kernel() {
+        return Ok(());
+    }
+    const SIZE: usize = 64 << 20;
+    let image: Vec<u8> = (0..SIZE).map(|i| (i ^ (i >> 12)) as u8).collect();
+    let (f, trace, start) = direct_fixture(&dir, &image, true)?;
+    trace.lock().unwrap().allow_reuse = true;
+    let original: Vec<u8> = (0..f.memory.len())
+        .map(|i| (i.wrapping_mul(23) >> 4) as u8)
+        .collect();
+    let mut actual = vec![0; original.len()];
+    for (index, expected_setups) in [1, 1, 1, 2].into_iter().enumerate() {
+        f.memory.write(0, &original)?;
+        let fail = index == 2;
+        if fail {
+            trace.lock().unwrap().read_bytes_before_eio = Some(SIZE - 1);
+        }
+        let mut batch = f.engine.submit_async(
+            TransferOp::Read,
+            &f.segment,
+            &[f.request(start, 0, SIZE)],
+            None,
+            TIMEOUT,
+        )?;
+        let status = batch.wait(TIMEOUT)?;
+        let task = batch.task_status(0)?;
+        assert!(status.locally_drained && task.locally_drained);
+        assert_eq!(task.transferred_bytes, if fail { 0 } else { SIZE });
+        assert_eq!(status.completed_tasks, usize::from(!fail));
+        if fail {
+            assert!(matches!(task.failure.as_ref().map(|f| &f.error),
+                Some(Error::Backend {code,..}) if *code == -libc::EIO));
+        }
+        batch.free()?;
+        f.memory.read(0, &mut actual)?;
+        assert_eq!(actual[..start], original[..start]);
+        assert_eq!(actual[start + SIZE..], original[start + SIZE..]);
+        assert!(
+            actual[start..start + SIZE]
+                == *if fail {
+                    &original[start..start + SIZE]
+                } else {
+                    &image[..]
+                }
+        );
+        let t = trace.lock().unwrap();
+        assert_eq!(t.setups, expected_setups);
+        assert_eq!((t.submits, t.reaps), (index + 1, index + 1));
+        assert!(t.pushes.iter().all(|&n| n == 1));
+    }
+    eprintln!("PROTECTED_RING setups=1,1,1,2 one_sqe_per_read=1 failed_bytes=0");
+    Ok(())
+}
