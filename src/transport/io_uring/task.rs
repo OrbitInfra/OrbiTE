@@ -636,6 +636,10 @@ impl Task {
         ))
     }
 
+    pub(super) fn is_private_read(&self) -> bool {
+        matches!(self.memory, Some(HostMemory::SplitRead { .. }))
+    }
+
     pub(super) fn bytes(&self) -> usize {
         self.result.unwrap_or(0).max(0) as usize
     }

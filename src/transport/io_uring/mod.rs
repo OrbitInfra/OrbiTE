@@ -183,12 +183,16 @@ impl IoUringTransport {
             tasks.push(task);
             iovecs.push(iov);
         }
-        // Only a caller-admitted group can populate the one idle ring. The
-        // existing caller admission caps its depth and validates all extents.
-        let reusable = on_caller
-            && count > 1
-            && capacity == count
-            && requests[0].lease.is_direct_read(operation, &tasks[0].file);
+        // One bounded idle ring serves preflighted caller groups and a worker's
+        // single protected READ. The scalar lease submits exactly one native SQE.
+        let reusable = capacity == count
+            && match tasks.as_slice() {
+                [task] => task.is_private_read(),
+                [first, ..] => {
+                    on_caller && requests[0].lease.is_direct_read(operation, &first.file)
+                }
+                [] => false,
+            };
         let idle = if reusable {
             self.idle_read
                 .lock()
