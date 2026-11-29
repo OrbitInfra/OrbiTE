@@ -362,7 +362,10 @@ impl SplitRead {
                 .as_ref()
                 .is_some_and(|p| p.matches_destination(destination))
         {
-            charge.overwrite_range = Some(destination..destination + READ_PREFIX_BYTES);
+            charge.overwrite_range = Some(super::pool::OverwriteTarget {
+                owner: memory.host_owner(),
+                range: destination..destination + READ_PREFIX_BYTES,
+            });
         }
         let remaining = length - READ_PREFIX_BYTES;
         if remaining != 0 {

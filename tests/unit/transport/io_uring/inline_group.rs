@@ -343,6 +343,66 @@ fn overwrite_donates_only_superseded_resident_pages_before_short_or_negative_rea
     Ok(())
 }
 
+#[cfg(not(any(feature = "cuda", feature = "rdma")))]
+#[test]
+fn a_new_host_owner_at_the_same_payload_address_cannot_donate() -> Result<()> {
+    let Some(dir) = directory("ORBITE_EXT4_DIR") else {
+        return Ok(());
+    };
+    if !kernel() {
+        return Ok(());
+    }
+    const SIZE: usize = task::READ_PREFIX_BYTES;
+    let image: Vec<_> = (0..SIZE).map(|i| ((i >> 12) ^ i) as u8).collect();
+    let (f, _) = observed_at(&dir, &image, true, false, false)?;
+    let pool = &f.engine.io_uring.as_ref().unwrap().pool;
+    let len = SIZE + 2 * PAGE;
+    let old_owner = Arc::new(crate::HostMemory::for_file_registration(
+        vec![0x9a; len].into(),
+        Arc::downgrade(pool),
+    )?);
+    let old_identity = Arc::as_ptr(&old_owner);
+    let old =
+        f.engine
+            .register_host_memory(Arc::clone(&old_owner), 0, len, Permission::LocalOnly)?;
+    let base = old.base_address();
+    let address = base.next_multiple_of(PAGE as u64) + PAGE as u64;
+    let request = TransferRequest::new(Transport::IoUring, address, 0, SIZE);
+    assert!(f.run(TransferOp::Read, &[request])?.is_complete());
+    f.engine.unregister_memory(&old)?;
+    drop(old);
+    assert!(pool.has_overwrite_target());
+    // Reuse exactly the old payload mapping while changing the owner identity,
+    // without relying on the kernel to choose the same address on a fresh mmap.
+    let allocation =
+        Arc::try_unwrap(old_owner).map_err(|_| Error::Internal("old host owner still borrowed"))?;
+    let new_owner = Arc::new(allocation);
+    assert_ne!(old_identity, Arc::as_ptr(&new_owner));
+    let new = f
+        .engine
+        .register_host_memory(new_owner, 0, len, Permission::LocalOnly)?;
+    assert_eq!(new.base_address(), base);
+    let before = pool.idle_read_residency()?;
+    assert_eq!(before.2, 0);
+    let replacement: Vec<_> = (0..len).map(|i| ((i >> 10) ^ i) as u8).collect();
+    new.write(0, &replacement)?;
+    // A raw-address match would have consumed this marker even on a kernel
+    // without UFFDIO_MOVE. Its survival proves the move was never attempted.
+    assert!(pool.has_overwrite_target());
+    assert_eq!(pool.idle_read_residency()?, before);
+    assert_eq!(pool.moved_on_overwrite(), 0);
+    let mut chunk = vec![0; 64 << 10];
+    for at in (0..len).step_by(chunk.len()) {
+        let n = chunk.len().min(len - at);
+        new.read(at, &mut chunk[..n])?;
+        assert!(chunk[..n] == replacement[at..at + n]);
+    }
+    eprintln!(
+        "OVERWRITE_IDENTITY same_payload=true same_owner=false move_attempted=false moved_bytes=0"
+    );
+    Ok(())
+}
+
 // Truncation is applied after admission, before kernel submission. The negative
 // receipt is injected only after the kernel has already written into its iovec.
 fn check_large_direct_read(truncate: Option<usize>, donate: bool) -> Result<()> {

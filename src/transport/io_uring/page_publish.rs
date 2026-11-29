@@ -212,13 +212,16 @@ pub(super) unsafe fn publish(
     Ok(moved)
 }
 
-/// Reuse old destination pages after a full CQE. Missing or occupied spare pages
-/// need no initialization. The confirmed new data lives in separate staging.
+/// Move superseded resident pages into exclusive private scratch. The result is
+/// the confirmed moved prefix; missing or occupied pages need no initialization.
 ///
 /// # Safety
-/// Both ranges satisfy the same exclusive mapping and pin requirements as
-/// `publish`. The source bytes are already superseded by the full CQE. The
-/// entire source must subsequently be published from authoritative staging.
+/// Both ranges must remain disjoint, exclusively held private anonymous memory
+/// with no native pins or foreign fault handlers for the entire call. Source
+/// bytes must already be disposable: a full CQE supplied their replacement in
+/// private staging, or the owning CPU writer holds independent replacement bytes.
+/// The caller must publish the replacement before exposing the affected source
+/// range. An uncertain receipt fences both mappings and retains their owners.
 #[allow(unsafe_code)]
 pub(super) unsafe fn recycle(
     src: NonNull<u8>,

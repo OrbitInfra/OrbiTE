@@ -132,7 +132,12 @@ impl HostAccess {
         Ok(())
     }
 
-    fn prepare_write(&mut self, range: &Range<usize>, _input: &[u8]) -> Result<()> {
+    fn prepare_write(
+        &mut self,
+        _allocation: &HostMemory,
+        range: &Range<usize>,
+        _input: &[u8],
+    ) -> Result<()> {
         self.prepare_access(range)?;
         #[cfg(all(
             target_os = "linux",
@@ -146,9 +151,11 @@ impl HostAccess {
                 let source = _input.as_ptr_range();
                 if (source.end as usize) <= covered.start || (source.start as usize) >= covered.end
                 {
-                    // The guard excludes other access to these private destination bytes.
-                    // The incoming borrowed slice remains independent and authoritative.
-                    if let Err(error) = pool.recycle_overwrite(covered) {
+                    // SAFETY: this backing's access lock excludes competing CPU access and
+                    // prepare_access rejected active DMA over the replacement. The private
+                    // mapping and independent replacement bytes both live through the copy.
+                    #[allow(unsafe_code)]
+                    if let Err(error) = unsafe { pool.recycle_overwrite(_allocation, covered) } {
                         owner.move_fault = Some(error.for_report());
                         return Err(error);
                     }
@@ -847,7 +854,7 @@ impl HostMemory {
             .backing
             .lock()
             .map_err(|_| Error::Internal("memory lock poisoned"))?;
-        backing.prepare_write(&range, source)?;
+        backing.prepare_write(self, &range, source)?;
         #[cfg(target_os = "linux")]
         let shared = backing.bytes.shm_lock(&range, true)?;
         // SAFETY: as for read; only this checked range is accessed under the
@@ -898,6 +905,16 @@ impl DmaLease {
             false
         }
     }
+    #[cfg(all(
+        target_os = "linux",
+        feature = "io-uring",
+        not(any(feature = "cuda", feature = "rdma"))
+    ))]
+    pub(crate) fn host_owner(&self) -> std::sync::Weak<HostMemory> {
+        let MemoryBacking::Host(host) = &self.allocation;
+        Arc::downgrade(host)
+    }
+
     #[cfg(feature = "rdma")]
     pub(crate) fn registration(&self) -> RegisteredMemory {
         self._registration.clone()

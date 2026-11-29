@@ -77,12 +77,18 @@ impl Slab {
     }
 }
 
+#[cfg(not(any(feature = "cuda", feature = "rdma")))]
+pub(super) struct OverwriteTarget {
+    pub(super) owner: std::sync::Weak<crate::HostMemory>,
+    pub(super) range: std::ops::Range<usize>,
+}
+
 #[derive(Default)]
 struct State {
     slab: Option<Slab>,
     read_prefix: Option<Bounce>,
     #[cfg(not(any(feature = "cuda", feature = "rdma")))]
-    overwrite_range: Option<std::ops::Range<usize>>,
+    overwrite_range: Option<OverwriteTarget>,
     #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
     moved_on_overwrite: usize,
     #[cfg(test)]
@@ -147,7 +153,19 @@ impl Pool {
         }))
     }
     #[cfg(not(any(feature = "cuda", feature = "rdma")))]
-    pub(crate) fn recycle_overwrite(&self, covered: std::ops::Range<usize>) -> Result<()> {
+    /// Recover pages superseded by a write to the same private host allocation.
+    ///
+    /// # Safety
+    /// The caller must hold the access lock of `owner` and an exclusive, unpinned
+    /// private anonymous range covering `covered`. It must replace the entire
+    /// range from independent live bytes before releasing the lock. An uncertain
+    /// move must fence the source owner as well as the idle scratch retained here.
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn recycle_overwrite(
+        &self,
+        owner: &crate::HostMemory,
+        covered: std::ops::Range<usize>,
+    ) -> Result<()> {
         let Ok(mut state) = self.state.try_lock() else {
             return Ok(());
         };
@@ -157,10 +175,15 @@ impl Pool {
         let Some(previous) = state.overwrite_range.as_ref() else {
             return Ok(());
         };
-        if covered.start > previous.start || covered.end < previous.end {
+        // The weak reference keeps the old Arc control block allocated; a new
+        // HostMemory at the same payload address cannot reuse that owner identity.
+        if !std::ptr::eq(previous.owner.as_ptr(), owner)
+            || covered.start > previous.range.start
+            || covered.end < previous.range.end
+        {
             return Ok(());
         }
-        let start = previous.start;
+        let start = previous.range.start;
         let Some(slot) = &state.read_prefix else {
             return Ok(());
         };
@@ -184,6 +207,15 @@ impl Pool {
             }
             Err(error) => Err(state.record_fault(error)),
         }
+    }
+
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    pub(super) fn has_overwrite_target(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .overwrite_range
+            .is_some()
     }
 
     #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
@@ -416,7 +448,7 @@ pub(super) struct Charge {
     length: usize,
     pub(super) prefix: Option<Bounce>,
     #[cfg(not(any(feature = "cuda", feature = "rdma")))]
-    pub(super) overwrite_range: Option<std::ops::Range<usize>>,
+    pub(super) overwrite_range: Option<OverwriteTarget>,
     pub(super) tail: Option<Bounce>,
     pub(super) spare: Option<Bounce>,
     failed: bool,
