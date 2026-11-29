@@ -151,11 +151,12 @@ impl HostAccess {
                 let source = _input.as_ptr_range();
                 if (source.end as usize) <= covered.start || (source.start as usize) >= covered.end
                 {
+                    #[allow(unsafe_code)]
                     // SAFETY: this backing's access lock excludes competing CPU access and
                     // prepare_access rejected active DMA over the replacement. The private
                     // mapping and independent replacement bytes both live through the copy.
-                    #[allow(unsafe_code)]
-                    if let Err(error) = unsafe { pool.recycle_overwrite(_allocation, covered) } {
+                    let moved = unsafe { pool.recycle_overwrite(_allocation, covered) };
+                    if let Err(error) = moved {
                         owner.move_fault = Some(error.for_report());
                         return Err(error);
                     }

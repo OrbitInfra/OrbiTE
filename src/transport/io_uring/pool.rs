@@ -195,7 +195,6 @@ impl Pool {
         // SAFETY: the matching registered span is exclusively locked for replacement
         // with independent input. The idle mapped slot stays private under the pool
         // lock. Neither range has a native pin. Only pages actually present can move.
-        #[allow(unsafe_code)]
         let result = unsafe { super::page_publish::recycle(source, scratch, length) };
         match result {
             Ok(_bytes) => {
