@@ -165,6 +165,8 @@ fn owned_registration_retains_failed_file_mapping_charge_without_retry() -> Resu
     let make = |numa: &'static Numa| -> Result<HostMemory> {
         let mapping = MappedMemory::anonymous(4096, numa)?;
         let file = FileDestination {
+            pool: Default::default(),
+            move_fault: None,
             mapping,
             charge: None,
         };
