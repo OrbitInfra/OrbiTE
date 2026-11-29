@@ -794,7 +794,12 @@ fn abort_rechecks_async_consumer_after_waiting_for_an_accepted_constructor() {
 pub(super) fn before_abort_lock(shared: &ProgressState, record: &Record) {
     match shared.config.device.as_deref() {
         Some("async_abort_lock_pause") if record.tag == 1 => {}
-        Some("batch_bad_first_abort_pause" | "wc_sibling_pause") => {}
+        Some(
+            "batch_bad_first_abort_pause"
+            | "wc_sibling_pause"
+            | "batch_bad_first_wc_batch"
+            | "batch_bad_first_wc_single",
+        ) => {}
         _ => return,
     }
     let device = Arc::clone(&shared.control.lock().unwrap().cq.as_ref().unwrap()._device);
@@ -895,6 +900,55 @@ fn a_fatal_cqe_fences_logical_success_while_the_final_window_physically_retires(
     assert_eq!((usage.completed_reads, usage.completed_read_bytes), (4, 64));
     assert!(held);
     memory.write(63, &[3]).unwrap();
+}
+
+#[test]
+fn the_first_lane_fault_survives_a_later_failed_wr_in_the_same_poll() {
+    for (mode, errors, owed) in [
+        ("batch_bad_first_wc_single", 0, 1),
+        ("batch_bad_first_wc_batch", 1, 0),
+    ] {
+        let runtime = configured(mode, 4);
+        let mut owner = runtime.staging_endpoint(8, 0).unwrap();
+        let peer = owner.descriptor();
+        owner.connect(&peer).unwrap();
+        let pause = pause(&runtime);
+        owner
+            .progress
+            .submit(
+                &owner.record,
+                owner.claim,
+                peer,
+                TransferOp::Read,
+                crate::Priority::High,
+                deadline(),
+            )
+            .unwrap();
+        // The worker has dispatched everything returned by the poll. Hold it
+        // before QP teardown so the native debt is still observable.
+        wait_blocked(&pause);
+        let result = owner.progress.wait(&owner.record, owner.claim, deadline());
+        let stats = runtime.stats().unwrap();
+        release(&pause);
+        let _ = owner.close();
+        drop(owner);
+        runtime.close(deadline()).unwrap();
+
+        assert!(
+            matches!(result, Err(Error::Protocol("RDMA completion identity"))),
+            "{mode}: {result:?}"
+        );
+        assert_eq!(
+            (
+                stats.progress_failures,
+                stats.completion_errors,
+                stats.work_requests
+            ),
+            (1, errors, owed),
+            "{mode}"
+        );
+        assert_eq!(runtime.stats().unwrap().work_requests, 0);
+    }
 }
 
 #[test]

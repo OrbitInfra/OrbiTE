@@ -349,7 +349,10 @@ profile of the recorded S20 artifact. The unrun native profiles are now out of s
 
 The [OrbitRDMA host control](rdma-cuda.md#build-and-select-a-path) runs two
 public engines using the OrbitRDMA provider over one Linux RXE port with private host source grants. It checks
-READ, WRITE, guard bytes and shutdown. CPU controls also inject a malformed CQE before valid receipts in the same native batch, a partial or uncertain post and a busy GPU key index. For the unqualified physical two-host profile,
+READ, WRITE, guard bytes and shutdown. CPU controls also inject a malformed CQE before success and error receipts. With the same malformed
+entry and failed WR, single-entry and batched polls preserve the first protocol
+error and retire only the work observed before drain. Other controls cover a
+partial or uncertain post and a busy GPU key index. For the unqualified physical two-host profile,
 build the host consumer with `python3 tests/hardware/build_installed.py --consumer host --toolchain stable --output "$ART"`
 and run `python3 tests/hardware/run.py --profile "$TWO_RNIC_PRIVATE_HOST_PROFILE" --installation "$ART/manifest.json" --binary "$ART/installed/bin/orbite-rdma-host" --output "$RUN/private-host"`.
 Repeat with Rust 1.85.0 and separate output directories. The

@@ -988,6 +988,7 @@ unsafe extern "C" fn post(
         }
         let status = injected.max(u32::from(
             matches!(mode, "wc" | "wc_sibling_pause")
+                || mode.starts_with("batch_bad_first_wc_")
                 || mode.ends_with("copy_fault_partial")
                 || mode == "wc_close0"
                 || (mode == "copy_second_error_close0" && ordinal == 2)
@@ -1270,7 +1271,7 @@ unsafe extern "C" fn poll(
 ) -> c_int {
     for i in 0..limit {
         // SAFETY: the lane supplies limit writable slots and retains this CQ for the call.
-        let count = unsafe { poll_one(h, output.add(i)) };
+        let count = unsafe { poll_one(h, output.add(i), i) };
         if count != 1 {
             return if i == 0 { count } else { i as c_int };
         }
@@ -1278,13 +1279,19 @@ unsafe extern "C" fn poll(
     limit as c_int
 }
 
-unsafe fn poll_one(h: *mut sys::ConnectionHandles, completion: *mut sys::Completion) -> c_int {
+unsafe fn poll_one(
+    h: *mut sys::ConnectionHandles,
+    completion: *mut sys::Completion,
+    batch_index: usize,
+) -> c_int {
     // SAFETY: The QP or lane retains this fixture CQ until its dependent work has been detached.
     let state = unsafe { &*(*h).cq.cast::<FakeCq>() };
     // SAFETY: The device outlives this dependent resource; the fixture installs its pointer when
     // constructing the resource.
     let device = unsafe { &*state.device };
-    if device.mode.starts_with("timeout") {
+    if device.mode.starts_with("timeout")
+        || (device.mode == "batch_bad_first_wc_single" && batch_index != 0)
+    {
         return 0;
     }
     if device.mode == "poll" {
