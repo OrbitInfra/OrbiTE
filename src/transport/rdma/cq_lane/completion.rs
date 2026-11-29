@@ -4,14 +4,16 @@ use super::*;
 
 impl ProgressState {
     pub(super) fn complete(&self, completion: sys::Completion, receive_cq: bool, now: Instant) {
-        let Some(tag) = completion
-            .id
-            .checked_sub(1)
-            .map(|id| id / super::super::WR_ID_STRIDE)
+        let Ok((tag, slot)) =
+            orbit_rdma::provider::WorkNamespaces::decode(super::super::WR_ID_STRIDE, completion.id)
         else {
             self.fail(Fault::Protocol("RDMA completion identity"));
             return;
         };
+        if slot == 0 {
+            self.fail(Fault::Protocol("RDMA completion identity"));
+            return;
+        }
         // Never hold the store lock while locking a grant or physical QP.
         // Finished grant records may disappear while their donated RQ slot lives.
         if receive_cq {
@@ -28,12 +30,10 @@ impl ProgressState {
             self.quota.released();
             return;
         }
-        let record = self
-            .control
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .qps
-            .work_owner(tag, false);
+        let (record, lane_fault) = {
+            let control = self.control.lock().unwrap_or_else(|p| p.into_inner());
+            (control.qps.work_owner(tag, false), control.fault)
+        };
         let Some(record) = record else {
             self.fail(Fault::Protocol("RDMA unknown completion owner"));
             return;
@@ -73,7 +73,11 @@ impl ProgressState {
         }
         if let Err(error) = result {
             let fault = Fault::from_error(error);
-            request.failure.get_or_insert(fault);
+            // A later CQE in the same poll can retire its WR after a lane fault.
+            // Keep the logical cause already observed by this grant.
+            request
+                .failure
+                .get_or_insert_with(|| lane_fault.map_or(fault, Fault::for_lane_retirement));
             drop(request);
             self.fail(fault);
         } else {

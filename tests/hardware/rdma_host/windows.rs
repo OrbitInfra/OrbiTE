@@ -97,6 +97,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             let live = engine.stats()?.rdma.ok_or("missing RDMA counters")?;
             if live.opened_connections != baseline.opened_connections
                 || live.active_windows != 1
+                || live.completed_receives != baseline.completed_receives + 1
                 || live.completed_window_binds != baseline.completed_window_binds + 2
                 || live.completed_window_invalidations
                     != baseline.completed_window_invalidations + 1
@@ -129,9 +130,12 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         let mut actual = [0; 64];
         memory.read(0, &mut actual)?;
         let finished = engine.stats()?.rdma.ok_or("missing RDMA counters")?;
+        let (sends, receives) = if source { (0, 2) } else { (2, 0) };
         if actual.as_slice() != expected
             || finished.opened_connections != baseline.opened_connections
             || finished.closed_connections != baseline.closed_connections
+            || finished.completed_sends != baseline.completed_sends + sends
+            || finished.completed_receives != baseline.completed_receives + receives
             || finished.completed_reusable_grants != baseline.completed_reusable_grants + 2
             || finished.active_windows != 0
             || finished.direct_bytes != 0
@@ -141,7 +145,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             );
         }
         println!(
-            "{role} {op:?}: A retired before B transferred on the same QP; all bytes and guards verified"
+            "{role} {op:?}: A retired before B transferred on the same QP; both grant receipts, all bytes and guards verified"
         );
         barrier(&mut stream, "verified")?;
     }
