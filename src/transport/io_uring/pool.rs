@@ -81,6 +81,10 @@ impl Slab {
 struct State {
     slab: Option<Slab>,
     read_prefix: Option<Bounce>,
+    #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+    overwrite_range: Option<std::ops::Range<usize>>,
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    moved_on_overwrite: usize,
     #[cfg(test)]
     resident_before_discard: Option<usize>,
     #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
@@ -108,12 +112,16 @@ impl State {
             }
         }
         self.read_prefix = None;
+        #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+        {
+            self.overwrite_range = None;
+        }
         self.stats.idle_read_bytes = 0;
         Ok(())
     }
 }
 
-pub(super) struct Pool {
+pub(crate) struct Pool {
     state: Arc<Mutex<State>>,
     fallback_limit: usize,
     pub(super) enabled: bool,
@@ -138,6 +146,54 @@ impl Pool {
             enabled: size != 0,
         }))
     }
+    #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+    pub(crate) fn recycle_overwrite(&self, covered: std::ops::Range<usize>) -> Result<()> {
+        let Ok(mut state) = self.state.try_lock() else {
+            return Ok(());
+        };
+        if state.closed || state.fault.is_some() {
+            return Ok(());
+        }
+        let Some(previous) = state.overwrite_range.as_ref() else {
+            return Ok(());
+        };
+        if covered.start > previous.start || covered.end < previous.end {
+            return Ok(());
+        }
+        let start = previous.start;
+        let Some(slot) = &state.read_prefix else {
+            return Ok(());
+        };
+        let (cold, length) = slot.cold_span();
+        let offset = cold - slot.ptr.as_ptr() as usize;
+        let source = NonNull::new((start + offset) as *mut u8).ok_or(Error::InvalidRange)?;
+        let scratch = NonNull::new(cold as *mut u8).ok_or(Error::InvalidRange)?;
+        state.overwrite_range = None;
+        // SAFETY: the matching registered span is exclusively locked for replacement
+        // with independent input. The idle mapped slot stays private under the pool
+        // lock. Neither range has a native pin. Only pages actually present can move.
+        #[allow(unsafe_code)]
+        let result = unsafe { super::page_publish::recycle(source, scratch, length) };
+        match result {
+            Ok(_bytes) => {
+                #[cfg(test)]
+                {
+                    state.moved_on_overwrite += _bytes;
+                }
+                Ok(())
+            }
+            Err(error) => Err(state.record_fault(error)),
+        }
+    }
+
+    #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
+    pub(super) fn moved_on_overwrite(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .moved_on_overwrite
+    }
+
     pub(super) fn stats(&self) -> IoUringStats {
         self.state.lock().unwrap_or_else(|p| p.into_inner()).stats
     }
@@ -308,6 +364,8 @@ impl Pool {
             pool: self.clone(),
             length,
             prefix,
+            #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+            overwrite_range: None,
             tail: None,
             spare: None,
             failed: false,
@@ -357,6 +415,8 @@ pub(super) struct Charge {
     pool: Arc<Pool>,
     length: usize,
     pub(super) prefix: Option<Bounce>,
+    #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+    pub(super) overwrite_range: Option<std::ops::Range<usize>>,
     pub(super) tail: Option<Bounce>,
     pub(super) spare: Option<Bounce>,
     failed: bool,
@@ -419,6 +479,10 @@ impl Charge {
             && state.read_prefix.is_none()
             && super::task::READ_PREFIX_BYTES <= self.pool.fallback_limit - remaining;
         if cache && reusable {
+            #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+            {
+                state.overwrite_range = self.overwrite_range.take();
+            }
             state.read_prefix = self.prefix.take();
             state.stats.idle_read_bytes = super::task::READ_PREFIX_BYTES;
             #[cfg(test)]

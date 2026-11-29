@@ -355,6 +355,15 @@ impl SplitRead {
         if charge.prefix.is_none() {
             charge.prefix = Some(allocate(READ_PREFIX_BYTES, 0)?);
         }
+        #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+        if move_pages
+            && charge
+                .prefix
+                .as_ref()
+                .is_some_and(|p| p.matches_destination(destination))
+        {
+            charge.overwrite_range = Some(destination..destination + READ_PREFIX_BYTES);
+        }
         let remaining = length - READ_PREFIX_BYTES;
         if remaining != 0 {
             charge.tail = Some(allocate(remaining, READ_PREFIX_BYTES)?);

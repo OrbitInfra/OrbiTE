@@ -323,20 +323,29 @@ fn check_direct_read_padding(strict: bool) -> Result<()> {
 
 #[test]
 fn large_direct_read_with_negative_cqe_preserves_the_entire_destination() -> Result<()> {
-    check_large_direct_read(None)
+    check_large_direct_read(None, false)
 }
 
 #[test]
 fn large_direct_read_after_truncate_publishes_only_the_confirmed_prefix() -> Result<()> {
     for prefix in [(16 << 20) - 1, (16 << 20) + 511, (64 << 20) - 1] {
-        check_large_direct_read(Some(prefix))?;
+        check_large_direct_read(Some(prefix), false)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(any(feature = "cuda", feature = "rdma")))]
+#[test]
+fn overwrite_donates_only_superseded_resident_pages_before_short_or_negative_reads() -> Result<()> {
+    for short in [None, Some((31 << 20) + 511), Some((64 << 20) - 1)] {
+        check_large_direct_read(short, true)?;
     }
     Ok(())
 }
 
 // Truncation is applied after admission, before kernel submission. The negative
 // receipt is injected only after the kernel has already written into its iovec.
-fn check_large_direct_read(truncate: Option<usize>) -> Result<()> {
+fn check_large_direct_read(truncate: Option<usize>, donate: bool) -> Result<()> {
     let Some(dir) = directory("ORBITE_EXT4_DIR") else {
         return Ok(());
     };
@@ -354,6 +363,40 @@ fn check_large_direct_read(truncate: Option<usize>) -> Result<()> {
     for at in (0..f.memory.len()).step_by(original.len()) {
         f.memory
             .write(at, &original[..original.len().min(f.memory.len() - at)])?;
+    }
+    #[cfg(any(feature = "cuda", feature = "rdma"))]
+    assert!(!donate);
+    #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+    if donate {
+        let full = f.run(TransferOp::Read, &[f.request(start, 0, SIZE)])?;
+        assert!(full.is_complete() && full.locally_drained);
+        let pool = &f.engine.io_uring.as_ref().unwrap().pool;
+        assert_eq!(pool.idle_read_residency()?.2, 0);
+        f.memory.write(start, &original[..PAGE])?;
+        assert_eq!(pool.moved_on_overwrite(), 0);
+        let bytes: Vec<_> = original
+            .iter()
+            .copied()
+            .cycle()
+            .take(f.memory.len())
+            .collect();
+        f.memory.write(0, &bytes)?;
+        let moved = pool.moved_on_overwrite();
+        let (_, resident, cold_resident) = pool.idle_read_residency()?;
+        assert_eq!(cold_resident, moved);
+        assert_eq!(resident, SIZE - task::IDLE_DISCARD_BYTES + moved);
+        if std::env::var_os("ORBITE_REQUIRE_PAGE_MOVE").is_some() {
+            assert_eq!(moved, task::IDLE_DISCARD_BYTES);
+        }
+        let mut before_read = vec![0; bytes.len()];
+        f.memory.read(0, &mut before_read)?;
+        assert_eq!(before_read, bytes);
+        f.memory.write(0, &bytes)?;
+        assert_eq!(pool.moved_on_overwrite(), moved);
+        *trace.lock().unwrap() = Trace::default();
+        eprintln!(
+            "OVERWRITE_RECEIPT moved={moved} cold_resident={cold_resident} next_short={truncate:?}"
+        );
     }
     if let Some(prefix) = truncate {
         trace.lock().unwrap().truncate_to = Some(prefix as u64);

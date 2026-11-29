@@ -33,7 +33,7 @@ use crate::segment::file::FileRequest;
 pub(crate) struct IoUringTransport {
     available: Arc<std::sync::OnceLock<bool>>,
     idle_read: Arc<Mutex<ring::IdleReadRing>>,
-    pool: Arc<pool::Pool>,
+    pub(crate) pool: Arc<pool::Pool>,
     allocate: fn(usize, usize) -> Result<task::Bounce>,
     mappings: &'static crate::platform::numa::Numa,
     create: Arc<dyn Fn(u32) -> io::Result<Box<dyn Ring>> + Send + Sync>,

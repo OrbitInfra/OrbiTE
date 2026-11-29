@@ -1215,13 +1215,13 @@ impl TransferEngine {
                         .len()
                         .min(self.config.max_transfer_bytes)
                         .min(self.config.max_inflight_bytes);
-                    if permission == Permission::LocalOnly
-                        && self
-                            .io_uring
-                            .as_ref()
-                            .is_some_and(|transport| transport.uses_private_read(max_read))
-                    {
-                        return HostMemory::for_file_registration(bytes);
+                    if let Some(transport) = self.io_uring.as_ref().filter(|transport| {
+                        permission == Permission::LocalOnly && transport.uses_private_read(max_read)
+                    }) {
+                        return HostMemory::for_file_registration(
+                            bytes,
+                            Arc::downgrade(&transport.pool),
+                        );
                     }
                 }
                 HostMemory::new(bytes)

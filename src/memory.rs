@@ -132,7 +132,43 @@ impl HostAccess {
         Ok(())
     }
 
+    fn prepare_write(&mut self, range: &Range<usize>, _input: &[u8]) -> Result<()> {
+        self.prepare_access(range)?;
+        #[cfg(all(
+            target_os = "linux",
+            feature = "io-uring",
+            not(any(feature = "cuda", feature = "rdma"))
+        ))]
+        if let HostBacking::FileDestination(owner) = &mut self.bytes {
+            if let Some(pool) = owner.pool.upgrade() {
+                let start = owner.mapping.address.as_ptr() as usize + range.start;
+                let covered = start..start + range.len();
+                let source = _input.as_ptr_range();
+                if (source.end as usize) <= covered.start || (source.start as usize) >= covered.end
+                {
+                    // The guard excludes other access to these private destination bytes.
+                    // The incoming borrowed slice remains independent and authoritative.
+                    if let Err(error) = pool.recycle_overwrite(covered) {
+                        owner.move_fault = Some(error.for_report());
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_access(&self, range: &Range<usize>) -> Result<()> {
+        #[cfg(all(
+            target_os = "linux",
+            feature = "io-uring",
+            not(any(feature = "cuda", feature = "rdma"))
+        ))]
+        if let HostBacking::FileDestination(owner) = &self.bytes {
+            if let Some(fault) = &owner.move_fault {
+                return Err(fault.for_report());
+            }
+        }
         #[cfg(feature = "cuda")]
         {
             if self.cuda_uncertain {
@@ -167,6 +203,8 @@ impl HostAccess {
     target_os = "linux"
 ))]
 struct FileDestination {
+    pool: std::sync::Weak<crate::transport::io_uring::pool::Pool>,
+    move_fault: Option<Error>,
     mapping: crate::platform::numa::MappedMemory,
     // The original registration charge lives with this dedicated mapping,
     // including when an internal owner outlives its registration.
@@ -250,7 +288,10 @@ impl Drop for HostBacking {
         if let Self::FileDestination(owner) = self {
             // A failed unmap may have partially completed. Retain this Box, its
             // immutable mapping receipt and its budget. No destructor retries it.
-            let retired = owner.mapping.close();
+            let retired = match &owner.move_fault {
+                Some(fault) => Err(fault.for_report()),
+                None => owner.mapping.close(),
+            };
             if let Some((budget, length)) = &owner.charge {
                 let mut usage = budget.lock().unwrap_or_else(|p| p.into_inner());
                 match &retired {
@@ -310,7 +351,10 @@ impl HostMemory {
         target_os = "linux"
     ))]
     #[allow(unsafe_code)]
-    pub(crate) fn for_file_registration(bytes: Box<[u8]>) -> Result<Self> {
+    pub(crate) fn for_file_registration(
+        bytes: Box<[u8]>,
+        pool: std::sync::Weak<crate::transport::io_uring::pool::Pool>,
+    ) -> Result<Self> {
         let length = bytes.len();
         let Ok(mapping) =
             crate::platform::numa::MappedMemory::anonymous(length, &crate::platform::numa::NATIVE)
@@ -330,6 +374,8 @@ impl HostMemory {
         Ok(Self::owned(
             HostBacking::FileDestination(std::mem::ManuallyDrop::new(Box::new(FileDestination {
                 mapping,
+                pool,
+                move_fault: None,
                 charge: None,
             }))),
             length,
@@ -652,7 +698,12 @@ impl HostMemory {
         {
             HostBacking::Numa(mapping) => mapping.close()?,
             #[cfg(all(feature = "io-uring", not(any(feature = "cuda", feature = "rdma"))))]
-            HostBacking::FileDestination(owner) => owner.mapping.close()?,
+            HostBacking::FileDestination(owner) => {
+                if let Some(fault) = &owner.move_fault {
+                    return Err(fault.for_report());
+                }
+                owner.mapping.close()?
+            }
             _ => {}
         }
         Ok(())
@@ -792,11 +843,11 @@ impl HostMemory {
     #[allow(unsafe_code)]
     pub fn write(&self, offset: usize, source: &[u8]) -> Result<()> {
         let range = checked_range(offset, source.len(), self.length)?;
-        let backing = self
+        let mut backing = self
             .backing
             .lock()
             .map_err(|_| Error::Internal("memory lock poisoned"))?;
-        backing.prepare_access(&range)?;
+        backing.prepare_write(&range, source)?;
         #[cfg(target_os = "linux")]
         let shared = backing.bytes.shm_lock(&range, true)?;
         // SAFETY: as for read; only this checked range is accessed under the
