@@ -79,17 +79,6 @@
   ],
   "candidate": [
     {
-      "name": "large_direct_read_keeps_alignment_padding_nonresident",
-      "full": "transport::io_uring::tests::inline::group::large_direct_read_keeps_alignment_padding_nonresident",
-      "ignored": false,
-      "env": {
-        "ORBITE_REQUIRE_PAGE_MOVE": "1"
-      },
-      "patterns": [
-        "READ_MAPPING residue="
-      ]
-    },
-    {
       "name": "large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
       "full": "transport::io_uring::tests::inline::group::large_direct_read_after_truncate_publishes_only_the_confirmed_prefix",
       "env": {},
@@ -102,6 +91,22 @@
       "patterns": []
     },
     {
+      "name": "large_direct_read_keeps_alignment_padding_nonresident",
+      "full": "transport::io_uring::tests::inline::group::large_direct_read_keeps_alignment_padding_nonresident",
+      "ignored": false,
+      "env": {
+        "ORBITE_REQUIRE_PAGE_MOVE": "1",
+        "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+      },
+      "patterns": [
+        "READ_MAPPING residue="
+      ],
+      "occurrences": {
+        "READ_MAPPING residue=": 8
+      },
+      "discarded_bytes": 35651584
+    },
+    {
       "name": "large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
       "full": "transport::io_uring::tests::inline::group::large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cqes",
       "env": {
@@ -110,9 +115,9 @@
       },
       "patterns": [
         "idle direct READ pages: \\d+ -> \\d+ resident bytes",
-        "private READ receipts \\[1, 1, 1, 1, 1\\]; distributed whole pages; enters \\[1, 1, 1, 1, 1\\]",
+        "private READ receipts \\[1, 1, 1, 1, 1\\]; contiguous idle span; enters \\[1, 1, 1, 1, 1\\]",
         "direct READ page publication: \\d+ confirmed bytes moved; \\d+ old bytes recycled",
-        "idle direct READ pages: 67108864 -> 33554432 resident bytes"
+        "idle direct READ pages: 67108864 -> 31457280 resident bytes"
       ]
     },
     {
@@ -146,13 +151,23 @@
       "patterns": []
     },
     {
-      "name": "drained_private_slot_reclaims_pages_in_each_quarter",
-      "full": "transport::io_uring::pool::tests::drained_private_slot_reclaims_pages_in_each_quarter",
+      "name": "drained_private_slot_releases_34_mib_of_whole_pages",
+      "full": "transport::io_uring::pool::tests::drained_private_slot_releases_34_mib_of_whole_pages",
       "env": {},
+      "patterns": []
+    },
+    {
+      "name": "overwrite_donates_only_superseded_resident_pages_before_short_or_negative_reads",
+      "full": "transport::io_uring::tests::inline::group::overwrite_donates_only_superseded_resident_pages_before_short_or_negative_reads",
+      "env": {
+        "ORBITE_REQUIRE_PAGE_MOVE": "1"
+      },
       "patterns": [
-        "discarded bytes by quarter, residue 0: \\[\\d+, \\d+, \\d+, \\d+\\]",
-        "discarded bytes by quarter, residue 4096: \\[\\d+, \\d+, \\d+, \\d+\\]"
-      ]
+        "OVERWRITE_RECEIPT moved=35651584 cold_resident=35651584"
+      ],
+      "occurrences": {
+        "OVERWRITE_RECEIPT moved=35651584 cold_resident=35651584": 3
+      }
     }
   ]
 }

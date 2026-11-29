@@ -53,7 +53,7 @@ def decide(root):
     result=[read(paths(tc)[2]/"screen.json") for tc in TOOLS]
     controls=[read(paths(tc)[2]/"control-failures.json") for tc in TOOLS]
     assert result[0]["boot"]==result[1]["boot"]
-    old_failed=not result[0]["results"]["parent"]["passed"]
+    old_failed=any("cpu_ns_per_byte" in f for f in result[0]["results"]["parent"]["failed"].values())
     candidate=all(r["results"]["candidate"]["passed"] for r in result)
     proceed=old_failed and candidate and not any(controls)
     verdict=dict(reproduced_on_1_85=old_failed,candidate_passed_both=candidate,control_failures=controls,formal=proceed,boot=result[0]["boot"])
@@ -75,7 +75,7 @@ def main():
             git(root,"worktree","add","--quiet","--detach",path,rev)
             assert git(path,"rev-parse","HEAD")==rev and not git(path,"status","--porcelain")
             delta=git(root,"diff","--name-only",plan[name],rev).splitlines()
-            assert delta and all(f.startswith(("tests/","src/transport/io_uring/")) for f in delta)
+            assert (not delta and rev == plan[name]) or (delta and all(f.startswith(("tests/","src/transport/io_uring/")) for f in delta))
             (out/(name+"-test-only.patch")).write_text(git(root,"diff",plan[name],rev)+"\n")
         save(out/"control-sources.json",refs)
         host.controls(root,tmp,ext,out,plan,tc)

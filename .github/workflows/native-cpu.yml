@@ -1,4 +1,4 @@
-name: Compare exact huge-page advice on a protected single direct READ
+name: Compare resident-page loans on single direct reads
 on:
   workflow_dispatch:
 permissions:
@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      RUNNER_SLOT: exact-single-host
+      RUNNER_SLOT: bounded-reuse-single-host
       CC: gcc
       CXX: g++
       LIBCLANG_PATH: /usr/lib/llvm-18/lib
@@ -58,7 +58,7 @@ jobs:
           .github/scripts/install-native-deps.sh cmake g++ git curl time strace python3-dev libgoogle-glog-dev libgflags-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libibverbs-dev libcurl4-openssl-dev libssl-dev libcli11-dev liburing-dev clang-18 libclang-18-dev
           python3 tests/reference/run.py --fetch-reference --output "$RUNNER_TEMP/oracle"
           python3 -I -B tests/reference/test_manifest.py "$RUNNER_TEMP/oracle/manifest.json"
-      - name: Build frozen public callers and verify exact geometry on 1.85.0
+      - name: Build frozen public callers and test short reads, late errors and buffer ownership on 1.85.0
         env:
           JOB_TOOLCHAIN: "1.85.0"
         run: |
@@ -69,7 +69,7 @@ jobs:
         env:
           JOB_TOOLCHAIN: "1.85.0"
         run: python3 -B benches/exact_pages.py screen
-      - name: Build frozen public callers and verify exact geometry on stable
+      - name: Build frozen public callers and test short reads, late errors and buffer ownership on stable
         env:
           JOB_TOOLCHAIN: "stable"
         run: |
@@ -93,10 +93,15 @@ jobs:
         env:
           JOB_TOOLCHAIN: "stable"
         run: python3 -B benches/exact_pages.py formal
+      - name: Measure resident ownership and complete overwrite and read costs on both compilers
+        run: |
+          for toolchain in 1.85.0 stable; do
+            JOB_TOOLCHAIN="$toolchain" python3 -B benches/resident_phases.py
+          done
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: exact-private-read-pages
+          name: bounded-private-read-reuse
           path: |
             ${{ runner.temp }}/readv2-1.85.0/receipts/
             ${{ runner.temp }}/readv2-stable/receipts/
