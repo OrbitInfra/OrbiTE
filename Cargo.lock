@@ -183,9 +183,9 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "orbit-rdma"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1556ee2b51cdf1a3eb515c21c36eec348257f1fd17fd67833bc5a6c6e5bb0fc0"
+checksum = "798d8eb5b0eed925cd4d321e4964f130c562e2d81be1a210a92e5ede357c755a"
 dependencies = [
  "bindgen",
  "libc",
