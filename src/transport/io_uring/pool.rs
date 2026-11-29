@@ -176,6 +176,7 @@ impl Pool {
         let result = unsafe { super::page_publish::recycle(source, scratch, length) };
         match result {
             Ok(_bytes) => {
+                eprintln!("STOCK_OVERWRITE_DONOR eligible_bytes={length} resident_bytes_moved={_bytes}");
                 #[cfg(test)]
                 {
                     state.moved_on_overwrite += _bytes;
