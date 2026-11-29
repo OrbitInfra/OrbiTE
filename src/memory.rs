@@ -327,6 +327,8 @@ impl HostMemory {
             );
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), mapping.address.as_ptr(), length);
         }
+        crate::stock_donor_observer::observe("superseded_registration_box",bytes.as_ptr() as usize,length);
+        crate::stock_donor_observer::observe("current_registration_contents",mapping.address.as_ptr() as usize,length);
         Ok(Self::owned(
             HostBacking::FileDestination(std::mem::ManuallyDrop::new(Box::new(FileDestination {
                 mapping,

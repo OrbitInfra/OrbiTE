@@ -1201,6 +1201,8 @@ impl TransferEngine {
         if let Some(shm) = &self.source.shm {
             shm.sweep()?;
         }
+        #[cfg(all(target_os = "linux", feature = "io-uring"))]
+        crate::stock_donor_observer::observe(if permission == Permission::LocalOnly {"incoming_local_box"} else {"incoming_remote_box"}, bytes.as_ptr() as usize,bytes.len());
         self.source.registry.register_owned(
             bytes.len(),
             permission,

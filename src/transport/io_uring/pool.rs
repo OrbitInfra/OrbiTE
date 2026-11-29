@@ -419,6 +419,9 @@ impl Charge {
             && state.read_prefix.is_none()
             && super::task::READ_PREFIX_BYTES <= self.pool.fallback_limit - remaining;
         if cache && reusable {
+            if let Some(buffer) = &self.prefix {
+                crate::stock_donor_observer::observe("retained_after_discard",buffer.ptr.as_ptr() as usize,super::task::READ_PREFIX_BYTES);
+            }
             state.read_prefix = self.prefix.take();
             state.stats.idle_read_bytes = super::task::READ_PREFIX_BYTES;
             #[cfg(test)]

@@ -313,6 +313,12 @@ impl SplitRead {
         length: usize,
         alignment: usize,
     ) -> Result<(Self, DmaLease, Arc<File>)> {
+        if crate::stock_donor_observer::enabled() {
+            let stats = transport.pool.stats();
+            eprintln!("DONOR_PREPARE configured_slots={} active_slots={} slot_bytes={} idle_capacity={}",stats.slots,stats.active_slots,stats.slot_bytes,stats.idle_read_bytes);
+            crate::stock_donor_observer::observe_file(&file, length);
+            crate::stock_donor_observer::observe("protected_destination",memory.address().as_ptr() as usize,length);
+        }
         let mut charge = transport.pool.charge_read(length, Some(alignment))?;
         match Self::prepare(transport, &memory, length, alignment, &mut charge) {
             Ok((iovecs, move_pages)) => Ok((
@@ -391,6 +397,10 @@ impl SplitRead {
         } else {
             None
         };
+        crate::stock_donor_observer::observe("writable_private_scratch",prefix.ptr.as_ptr() as usize,READ_PREFIX_BYTES);
+        if let Some(spare) = &charge.spare {
+            crate::stock_donor_observer::observe("unpopulated_spare",spare.ptr.as_ptr() as usize,READ_PREFIX_BYTES);
+        }
         let iovecs = [
             libc::iovec {
                 iov_base: prefix.ptr.as_ptr().cast(),
@@ -420,6 +430,9 @@ impl SplitRead {
                 };
                 #[cfg(test)]
                 RECYCLED_BY_MOVE.fetch_add(moved, std::sync::atomic::Ordering::Relaxed);
+                if crate::stock_donor_observer::enabled() {
+                    eprintln!("DONOR_FULL moved_old_destination_bytes={moved}");
+                }
                 if moved != 0 {
                     // Keep the old iovec source until its authoritative bytes are published.
                     // Only the spare, containing old pages, can return to the cache.

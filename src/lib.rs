@@ -54,6 +54,8 @@ mod engine;
 #[cfg(not(unsupported_native_target))]
 mod error;
 #[cfg(not(unsupported_native_target))]
+#[cfg(all(target_os = "linux", feature = "io-uring"))]
+mod stock_donor_observer;
 mod memory;
 #[cfg(not(unsupported_native_target))]
 #[cfg(feature = "metrics")]
