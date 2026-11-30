@@ -69,8 +69,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         exported.read(0, &mut bytes)?;
         assert_eq!(bytes, source_bytes);
     }
+    let sent = requester
+        .stats()?
+        .rdma
+        .ok_or("missing requester RDMA stats")?;
+    let received = source.stats()?.rdma.ok_or("missing source RDMA stats")?;
+    assert_eq!(sent.completed_sends, 2);
+    assert_eq!(received.completed_receives, 2);
     requester.close(wait)?;
     source.close(wait)?;
-    println!("Verified RDMA READ and WRITE, both 32-byte buffers and engine shutdown on {device}.");
+    println!(
+        "Verified RDMA READ and WRITE, both buffers, two SEND/RECV receipts and shutdown on {device}."
+    );
     Ok(())
 }
