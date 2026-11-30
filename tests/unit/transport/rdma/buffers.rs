@@ -654,7 +654,7 @@ fn local_and_source_capabilities_charge_separate_parents_and_sources_share_exact
         .unwrap()
         .handles
         .mr;
-    let mut parent: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut parent = orbit_rdma::provider::RegisteredMr::default();
     let mut keys = std::collections::HashSet::new();
     let mut connections = std::collections::HashSet::new();
     let mut grants = std::collections::HashSet::new();

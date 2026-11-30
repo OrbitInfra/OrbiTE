@@ -90,9 +90,9 @@ fn chained_posts_preserve_generated_abi_offsets_ids_and_accepted_prefix_without_
         qp_context: (&mut state as *mut Posted).cast(),
         ..ffi::ibv_qp::default()
     };
-    let mut bytes = [0u8; 64];
+    let bytes = [0u8; 64];
     let mut mr = ffi::ibv_mr {
-        addr: bytes.as_mut_ptr().cast(),
+        addr: 32_usize as *mut _,
         length: bytes.len(),
         lkey: 0x01234567,
         ..ffi::ibv_mr::default()
@@ -103,7 +103,10 @@ fn chained_posts_preserve_generated_abi_offsets_ids_and_accepted_prefix_without_
     };
     let memory = MemoryHandles {
         native: orbit_rdma::provider::Memory {
-            mr: (&mut mr as *mut ffi::ibv_mr).cast(),
+            mr: orbit_rdma::provider::RegisteredMr::from_raw(
+                (&mut mr as *mut ffi::ibv_mr).cast(),
+                bytes.as_ptr() as u64,
+            ),
             ..Default::default()
         },
         ..Default::default()
@@ -498,7 +501,10 @@ fn type2_window_posts_preserve_native_union_fields_and_unknown_post_debt() {
             };
             let mut memory = MemoryHandles {
                 native: orbit_rdma::provider::Memory {
-                    mr: (&mut mr as *mut ffi::ibv_mr).cast(),
+                    mr: orbit_rdma::provider::RegisteredMr::from_raw(
+                        (&mut mr as *mut ffi::ibv_mr).cast(),
+                        state.address,
+                    ),
                     mw: (&mut mw as *mut ffi::ibv_mw).cast(),
                     remote_mr: false,
                     window_key: 0x123456ff,
@@ -636,7 +642,7 @@ fn receive_and_fenced_invalidation_preserve_native_message_abi_and_unknown_post_
         let mut context = Box::new(ffi::ibv_context::default());
         context.ops.post_recv = Some(capture_receive);
         context.ops.post_send = Some(capture_message);
-        let mut bytes = vec![0u8; length];
+        let bytes = vec![0u8; length];
         let mut state = MessagePost {
             invalidate,
             code: 0,
@@ -651,7 +657,7 @@ fn receive_and_fenced_invalidation_preserve_native_message_abi_and_unknown_post_
             ..Default::default()
         };
         let mut mr = ffi::ibv_mr {
-            addr: bytes.as_mut_ptr().cast(),
+            addr: 32_usize as *mut _,
             length,
             lkey: state.lkey,
             ..Default::default()
@@ -662,7 +668,10 @@ fn receive_and_fenced_invalidation_preserve_native_message_abi_and_unknown_post_
         };
         let memory = MemoryHandles {
             native: orbit_rdma::provider::Memory {
-                mr: (&mut mr as *mut ffi::ibv_mr).cast(),
+                mr: orbit_rdma::provider::RegisteredMr::from_raw(
+                    (&mut mr as *mut ffi::ibv_mr).cast(),
+                    bytes.as_ptr() as u64,
+                ),
                 ..Default::default()
             },
             ..Default::default()

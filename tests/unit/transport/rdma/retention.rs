@@ -50,7 +50,11 @@ pub(in super::super) fn retained(
             }
             drop(connection);
             let grant = resources.grant().unwrap();
-            assert!(trace.active_mrs.contains(&(grant.handles.mr as usize)));
+            assert!(
+                trace
+                    .active_mrs
+                    .contains(&(grant.handles.mr.as_raw() as usize))
+            );
             offset =
                 Some((grant.buffer.address().as_ptr() as u64 - memory.base_address()) as usize);
             assert!(

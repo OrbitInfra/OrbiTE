@@ -161,7 +161,7 @@ unsafe extern "C" fn register(
     if code == 0 {
         // SAFETY: The registration retains this native ibv_mr until the deregistration call
         // returns.
-        let mr = unsafe { &*(*memory).native.mr.cast::<ffi::ibv_mr>() };
+        let mr = unsafe { &*(*memory).native.mr.as_raw().cast::<ffi::ibv_mr>() };
         // SAFETY: The callback borrows the live protection-domain handle from its device owner.
         assert_eq!(mr.pd.cast::<std::ffi::c_void>(), unsafe { (*device).pd });
         let mut trace = TRACE.get().unwrap().0.lock().unwrap();
@@ -186,7 +186,7 @@ unsafe extern "C" fn post(
     // SAFETY: The connection owns the native ibv_qp while the fixture inspects its fields.
     let qp = unsafe { &*(*h).qp.cast::<ffi::ibv_qp>() };
     // SAFETY: The registration retains this native ibv_mr until the deregistration call returns.
-    let mr = unsafe { &*(*memory).native.mr.cast::<ffi::ibv_mr>() };
+    let mr = unsafe { &*(*memory).native.mr.as_raw().cast::<ffi::ibv_mr>() };
     assert_eq!(
         mr.pd, qp.pd,
         "payload MR must belong to the actual selected QP PD"
@@ -242,7 +242,7 @@ unsafe extern "C" fn post(
         // SAFETY: The connection supplies a live QP handle slot for the callback.
         trace.bad_qp = unsafe { (*h).qp } as usize;
         // SAFETY: The registration owner keeps its MR handle slot valid through the callback.
-        trace.bad_mr = unsafe { (*memory).native.mr } as usize;
+        trace.bad_mr = unsafe { (*memory).native.mr.as_raw() } as usize;
         // SAFETY: The lane or connection keeps its CQ handle slot live during observation.
         trace.bad_cqs = [unsafe { (*h).cq } as usize, unsafe { (*h).receive_cq }
             as usize]
@@ -341,7 +341,7 @@ unsafe extern "C" fn destroy_cq(h: *mut sys::CqHandles) -> c_int {
                 c.closed && c.handles.qp.is_null()
             });
             assert_eq!(
-                resources.grant.as_ref().unwrap().handles.mr as usize,
+                resources.grant.as_ref().unwrap().handles.mr.as_raw() as usize,
                 trace.bad_mr
             );
             let debt = record.work.as_ref().unwrap().queue.outstanding();
@@ -372,7 +372,7 @@ unsafe extern "C" fn destroy_cq(h: *mut sys::CqHandles) -> c_int {
 
 unsafe extern "C" fn deregister(h: *mut sys::MemoryHandles) -> c_int {
     // SAFETY: The registration owner keeps its MR handle slot valid through the callback.
-    let before = unsafe { (*h).native.mr } as usize;
+    let before = unsafe { (*h).native.mr.as_raw() } as usize;
     // SAFETY: The registration owner retains the MR and backing through the deregistration
     // attempt.
     let code = unsafe { (sys::REAL.deregister)(h) };
