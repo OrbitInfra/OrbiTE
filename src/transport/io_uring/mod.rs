@@ -201,6 +201,9 @@ impl IoUringTransport {
         } else {
             None
         };
+        if tasks.len() == 1 && tasks[0].is_private_read() {
+            eprintln!("STOCK_PROTECTED_RING reused={}", usize::from(idle.is_some()));
+        }
         let mut ring = match idle {
             Some(ring) => ring,
             None => self
