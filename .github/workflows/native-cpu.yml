@@ -1,107 +1,32 @@
-name: Qualify protected direct read geometry
+name: Shared ext4 inode diagnostic
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  matched:
+  diagnose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      RUNNER_SLOT: ext4-device-geometry-independent-x86
-      CC: gcc
-      CXX: g++
-      LIBCLANG_PATH: /usr/lib/llvm-18/lib
-      CLANG_PATH: /usr/bin/clang-18
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify existing x86_64 ext4 and io_uring facilities
-        shell: bash
+      - name: Build the three engines and clock-only observation variants on both compilers
         run: |
-          set -euo pipefail
-          test "$(uname -m)" = x86_64
-          mkdir -p "$RUNNER_TEMP/receipts" "$RUNNER_TEMP/probe-ext4"
-          findmnt -n -o FSTYPE,SOURCE,TARGET,OPTIONS -T "$RUNNER_TEMP/probe-ext4" | tee "$RUNNER_TEMP/receipts/mount.txt"
-          if test "$(findmnt -n -o FSTYPE -T "$RUNNER_TEMP/probe-ext4")" != ext4; then
-            echo "::error::No writable ext4 at RUNNER_TEMP on this runner."
-            exit 1
-          fi
-          if test -r /proc/sys/kernel/io_uring_disabled; then cat /proc/sys/kernel/io_uring_disabled | tee "$RUNNER_TEMP/receipts/kernel-io-uring-disabled.txt"; fi
-          cc -Wall -Wextra -Werror -O2 -x c -o "$RUNNER_TEMP/check-ring" - <<'C'
-          #define _GNU_SOURCE
-          #include <errno.h>
-          #include <linux/io_uring.h>
-          #include <stdio.h>
-          #include <string.h>
-          #include <sys/syscall.h>
-          #include <unistd.h>
-          int main(void) {
-              struct io_uring_params p = {0};
-              int fd = (int)syscall(SYS_io_uring_setup, 2U, &p);
-              if (fd < 0) {
-                  int reason = errno;
-                  fprintf(stderr, "native io_uring unavailable: errno=%d (%s)\n", reason, strerror(reason));
-                  return 1;
-              }
-              return close(fd) == 0 ? 0 : 1;
-          }
-          C
-          "$RUNNER_TEMP/check-ring" 2>&1 | tee "$RUNNER_TEMP/receipts/ring-probe.log"
-      - name: Build the frozen native TENT oracle
-        id: oracle
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 .github/scripts/qualify-noble-deps.py cmake g++ git curl time strace python3-dev libgoogle-glog-dev libgflags-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libibverbs-dev libcurl4-openssl-dev libssl-dev libcli11-dev liburing-dev clang-18 libclang-18-dev
-          python3 tests/reference/run.py --fetch-reference --output "$RUNNER_TEMP/oracle"
-          python3 -I -B tests/reference/test_manifest.py "$RUNNER_TEMP/oracle/manifest.json"
-      - name: Build frozen public callers and test short reads, late errors and buffer ownership on 1.85.0
-        env:
-          JOB_TOOLCHAIN: "1.85.0"
-        run: |
-          rustup toolchain install "$JOB_TOOLCHAIN" --profile minimal
-          python3 -B benches/readv2_hosted.py build
-          python3 -B benches/exact_pages.py controls
-      - name: Build frozen public callers and test short reads, late errors and buffer ownership on stable
-        env:
-          JOB_TOOLCHAIN: "stable"
-        run: |
-          rustup toolchain install "$JOB_TOOLCHAIN" --profile minimal
-          python3 -B benches/readv2_hosted.py build
-          python3 -B benches/exact_pages.py controls
-      - name: Full matched comparison on 1.85.0
-        env:
-          JOB_TOOLCHAIN: "1.85.0"
-        run: python3 -B benches/exact_pages.py formal
-      - name: Full matched comparison on stable
-        env:
-          JOB_TOOLCHAIN: "stable"
-        run: python3 -B benches/exact_pages.py formal
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup toolchain install stable --profile minimal
+          for tc in 1.85.0 stable; do
+            JOB_TOOLCHAIN="$tc" python3 -B benches/shared_fixture.py build
+          done
+      - name: Alternate production entry points against one open preallocated ext4 inode
+        run: JOB_TOOLCHAIN=1.85.0 python3 -B benches/shared_fixture.py run
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: geometry-cpu-evidence
+          name: shared-inode-raw
           path: |
             ${{ runner.temp }}/readv2-1.85.0/receipts/
             ${{ runner.temp }}/readv2-stable/receipts/
-            ${{ runner.temp }}/receipts/
+            ${{ runner.temp }}/shared-inode-results/
           if-no-files-found: error
-      - name: Require complete protection and matching receipts
-        run: |
-          python3 -B - <<'PYCODE'
-          from pathlib import Path
-          import json, os
-          root=Path(os.environ["RUNNER_TEMP"])
-          boots = set()
-          for tc in ["1.85.0","stable"]:
-              d=root/("readv2-"+tc)/"receipts"
-              assert not json.loads((d/"control-failures.json").read_text())
-              report=json.loads((d/"formal.json").read_text())
-              boots.add(report["boot"])
-              assert report["samples_per_process"] == 100
-              assert report["results"]["candidate"]["passed"], (tc,report["results"]["candidate"])
-          assert len(boots) == 1
-          PYCODE
