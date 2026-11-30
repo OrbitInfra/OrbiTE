@@ -1,32 +1,40 @@
-name: Shared ext4 inode diagnostic
+name: Frozen TENT same-inode direct READV timing
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  diagnose:
+  trace:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 95
+    env:
+      JOB_TOOLCHAIN: 1.85.0
+      CC: gcc
+      CXX: g++
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
+      CLANG_PATH: /usr/bin/clang-18
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Build the three engines and clock-only observation variants on both compilers
+      - name: Build frozen upstream unchanged
+        run: |
+          python3 .github/scripts/qualify-noble-deps.py cmake g++ git curl time strace python3-dev libgoogle-glog-dev libgflags-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libibverbs-dev libcurl4-openssl-dev libssl-dev libcli11-dev liburing-dev clang-18 libclang-18-dev
+          python3 tests/reference/run.py --fetch-reference --output "$RUNNER_TEMP/oracle"
+          python3 -I -B tests/reference/test_manifest.py "$RUNNER_TEMP/oracle/manifest.json"
+      - name: Source lock the shared-fixture callers
         run: |
           rustup toolchain install 1.85.0 --profile minimal
-          rustup toolchain install stable --profile minimal
-          for tc in 1.85.0 stable; do
-            JOB_TOOLCHAIN="$tc" python3 -B benches/shared_fixture.py build
-          done
-      - name: Alternate production entry points against one open preallocated ext4 inode
-        run: JOB_TOOLCHAIN=1.85.0 python3 -B benches/shared_fixture.py run
+          python3 -B benches/shared_tent.py build
+      - name: Same ext4 inode AB then BA with and without trace
+        run: python3 -B benches/shared_tent.py run
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: shared-inode-raw
+          name: shared-inode-tent-raw
           path: |
             ${{ runner.temp }}/readv2-1.85.0/receipts/
-            ${{ runner.temp }}/readv2-stable/receipts/
             ${{ runner.temp }}/shared-inode-results/
+            ${{ runner.temp }}/oracle/manifest.json
           if-no-files-found: error
