@@ -22,7 +22,7 @@ pub(super) struct Submission<'a> {
 }
 
 enum Backing {
-    Host(Task, libc::iovec),
+    Host(Box<Task>, libc::iovec),
     Device(StagedRanges),
 }
 
@@ -108,7 +108,7 @@ impl Submission<'_> {
             } else {
                 piece_count = piece_count.saturating_add(1);
                 let (task, iov) = Task::new(self.operation, request, transport)?;
-                Backing::Host(task, iov)
+                Backing::Host(Box::new(task), iov)
             };
             tasks.push(Request {
                 backing: Some(backing),
