@@ -716,6 +716,22 @@ preceded the kernel CQE by less than 25 µs. Recording every remap perturbed
 the timings enough to reverse the fixed/candidate p99 ordering in two of
 three trials. Use the untraced runs for acceptance. [Snapshot receipts](https://github.com/OrbitInfra/OrbiTE/actions/runs/46413810259)
 
+A same-boot comparison varied the descriptors over the same contiguous private
+buffer. The original iovec and 64 one-MiB iovecs each produced three root BIOs.
+With 1,024 consecutive 64 KiB iovecs, seven root BIOs covered the read and the
+largest fell from 62.56 to 14.94 MiB. All three layouts issued one READV and
+completed the same 64 MiB. The guest NVMe driver still issued 513 requests.
+
+| Untraced protected READ | Goodput (GiB/s) | p99 (ms) | CPU (ns/B) | Peak RSS (MiB) | Saving vs all-hot (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 1,024 iovecs, Rust 1.85 | 6.324 | 11.484 | 0.11924 | 353.555 | 33.961 |
+| 1,024 iovecs, stable | 6.521 | 11.189 | 0.11805 | 353.629 | 35.754 |
+
+For Rust 1.85, the original one-iovec path measured 11.923 ms p99 and the
+tighter reference allowed 11.523 ms. Stable already met its p99 limit on
+this boot. Both toolchains used three fresh processes per implementation
+and 100 timed reads per process. [Geometry, lighter tracing and untraced trials](https://github.com/OrbitInfra/OrbiTE/actions/runs/46419424135)
+
 #### Consumer file vectors
 
 An x86-64 ext4 comparison on `ad18ae1` used the public

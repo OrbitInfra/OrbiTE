@@ -820,7 +820,10 @@ the destination and guards after truncation and late errors, and measure
 the four performance limits separately against fixed OrbiTE and frozen TENT.
 An internal boundary test submits a request one page larger than the private
 slot to the task owner and checks that the entire range uses ordinary protected
-staging. Public admission currently caps transfers at 64 MiB.
+staging. Public admission currently caps transfers at 64 MiB. A separate
+real-file control checks both native alignment limits before selecting the
+64 KiB iovec layout. Stricter address or segment-length alignment preserves
+one complete 64 MiB iovec and the direct file descriptor.
 In two paired x86 runs, the warmed scalar path reused the drained ring and
 moved 34 MiB on each of five public overwrites per toolchain and host.
 With three fresh processes of 100 measured reads, Rust 1.85 missed the

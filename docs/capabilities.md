@@ -93,7 +93,8 @@ CQE publishes no bytes for that request. The [external-vector controls](qualific
 exercise this rule across independent registrations, including unregistration
 while a real completion is held. For explicit padding, a direct host READ
 advances over the gap in its private buffer. A 64 MiB scalar direct READ
-uses one private iovec when the pageable cache is enabled for this route.
+uses one private range and one native completion. Eligible files accept a
+64 KiB iovec layout across that range.
 The public 64 MiB direct READ
 meets its CPU and RSS limits with resident-page reuse on two x86 hosts.
 Rust 1.85 missed the throughput and p99 limits on one host. The [single- and two-extent measurements](benchmarks.md#preparing-reclaimed-pages)
