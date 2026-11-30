@@ -86,7 +86,7 @@ pub(super) struct OverwriteTarget {
 #[derive(Default)]
 struct State {
     slab: Option<Slab>,
-    read_prefix: Option<Bounce>,
+    idle_buffer: Option<Bounce>,
     #[cfg(not(any(feature = "cuda", feature = "rdma")))]
     overwrite_range: Option<OverwriteTarget>,
     #[cfg(all(test, not(any(feature = "cuda", feature = "rdma"))))]
@@ -112,12 +112,12 @@ impl State {
     }
 
     fn evict_read(&mut self) -> Result<()> {
-        if let Some(prefix) = &mut self.read_prefix {
-            if let Err(error) = prefix.release_mapping() {
+        if let Some(buffer) = &mut self.idle_buffer {
+            if let Err(error) = buffer.release_mapping() {
                 return Err(self.record_fault(error));
             }
         }
-        self.read_prefix = None;
+        self.idle_buffer = None;
         #[cfg(not(any(feature = "cuda", feature = "rdma")))]
         {
             self.overwrite_range = None;
@@ -184,7 +184,7 @@ impl Pool {
             return Ok(());
         }
         let start = previous.range.start;
-        let Some(slot) = &state.read_prefix else {
+        let Some(slot) = &state.idle_buffer else {
             return Ok(());
         };
         let (cold, length) = slot.cold_span();
@@ -236,7 +236,7 @@ impl Pool {
             .resident_before_discard
             .ok_or_else(|| std::io::Error::other("no residency receipt before cache return"))?;
         let (after, discarded) = state
-            .read_prefix
+            .idle_buffer
             .as_ref()
             .ok_or_else(|| std::io::Error::other("missing idle read buffer"))?
             .idle_residency()?;
@@ -259,7 +259,7 @@ impl Pool {
             .take()
             .ok_or_else(|| std::io::Error::other("missing full CQE footprint"))??;
         let idle = state
-            .read_prefix
+            .idle_buffer
             .as_ref()
             .ok_or_else(|| std::io::Error::other("missing idle direct read mapping"))?
             .mapping_residency()?;
@@ -373,13 +373,13 @@ impl Pool {
             .ok_or(Error::ResourceExhausted)?;
         let take = alignment.is_some_and(|alignment| {
             state
-                .read_prefix
+                .idle_buffer
                 .as_ref()
                 .is_some_and(|p| p.ptr.as_ptr() as usize % alignment == 0)
         });
-        let prefix = if take {
+        let buffer = if take {
             state.stats.idle_read_bytes = 0;
-            state.read_prefix.take()
+            state.idle_buffer.take()
         } else {
             if state.stats.idle_read_bytes > self.fallback_limit - new_pageable {
                 // An eviction failure stays with the pool's idle slot. The new
@@ -394,10 +394,9 @@ impl Pool {
         Ok(Charge {
             pool: self.clone(),
             length,
-            prefix,
+            buffer,
             #[cfg(not(any(feature = "cuda", feature = "rdma")))]
             overwrite_range: None,
-            tail: None,
             spare: None,
             failed: false,
         })
@@ -445,10 +444,9 @@ impl Drop for Slot {
 pub(super) struct Charge {
     pool: Arc<Pool>,
     length: usize,
-    pub(super) prefix: Option<Bounce>,
+    pub(super) buffer: Option<Bounce>,
     #[cfg(not(any(feature = "cuda", feature = "rdma")))]
     pub(super) overwrite_range: Option<OverwriteTarget>,
-    pub(super) tail: Option<Bounce>,
     pub(super) spare: Option<Bounce>,
     failed: bool,
 }
@@ -458,19 +456,19 @@ impl Charge {
     pub(super) fn record_full_cqe_residency(&self) {
         let mut state = self.pool.state.lock().unwrap_or_else(|p| p.into_inner());
         if state.observe_mapping {
-            state.full_cqe_mapping = self.prefix.as_ref().map(Bounce::mapping_residency);
+            state.full_cqe_mapping = self.buffer.as_ref().map(Bounce::mapping_residency);
         }
     }
 
-    pub(super) fn evict_prefix(&mut self) -> Result<()> {
-        if let Some(bounce) = &mut self.prefix {
+    pub(super) fn evict_buffer(&mut self) -> Result<()> {
+        if let Some(bounce) = &mut self.buffer {
             if let Err(error) = bounce.release_mapping() {
                 self.failed = true;
                 let mut state = self.pool.state.lock().unwrap_or_else(|p| p.into_inner());
                 return Err(state.record_fault(error));
             }
         }
-        self.prefix = None;
+        self.buffer = None;
         Ok(())
     }
 
@@ -486,47 +484,46 @@ impl Charge {
                 .map(Error::for_report)
                 .unwrap_or(Error::Internal("missing mapping failure")));
         }
-        for owner in [&mut self.tail, &mut self.spare].into_iter().flatten() {
+        if let Some(owner) = &mut self.spare {
             if let Err(error) = owner.release_mapping() {
                 self.failed = true;
                 let mut state = self.pool.state.lock().unwrap_or_else(|p| p.into_inner());
                 return Err(state.record_fault(error));
             }
         }
-        self.tail = None;
         self.spare = None;
         #[cfg(test)]
         let before = self
-            .prefix
+            .buffer
             .as_ref()
             .and_then(|p| p.idle_residency().ok().map(|v| v.0));
         // This full-range native discard is private to the completed charge.
         // Other requests may acquire or return slots while it runs.
-        let reusable = self.prefix.as_ref().is_some_and(Bounce::discard_idle_pages);
+        let reusable = self.buffer.as_ref().is_some_and(Bounce::discard_idle_pages);
         let mut state = self.pool.state.lock().unwrap_or_else(|p| p.into_inner());
         let remaining = state.stats.pageable_bytes - self.length;
         let cache = !state.closed
             && state.fault.is_none()
-            && state.read_prefix.is_none()
-            && super::task::READ_PREFIX_BYTES <= self.pool.fallback_limit - remaining;
+            && state.idle_buffer.is_none()
+            && super::task::PRIVATE_READ_BYTES <= self.pool.fallback_limit - remaining;
         if cache && reusable {
             #[cfg(not(any(feature = "cuda", feature = "rdma")))]
             {
                 state.overwrite_range = self.overwrite_range.take();
             }
-            state.read_prefix = self.prefix.take();
-            state.stats.idle_read_bytes = super::task::READ_PREFIX_BYTES;
+            state.idle_buffer = self.buffer.take();
+            state.stats.idle_read_bytes = super::task::PRIVATE_READ_BYTES;
             #[cfg(test)]
             {
                 state.resident_before_discard = before;
             }
-        } else if let Some(prefix) = &mut self.prefix {
-            if let Err(error) = prefix.release_mapping() {
+        } else if let Some(buffer) = &mut self.buffer {
+            if let Err(error) = buffer.release_mapping() {
                 self.failed = true;
                 return Err(state.record_fault(error));
             }
         }
-        self.prefix = None;
+        self.buffer = None;
         state.stats.pageable_bytes = remaining;
         self.length = 0;
         Ok(())

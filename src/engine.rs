@@ -1216,7 +1216,10 @@ impl TransferEngine {
                         .min(self.config.max_transfer_bytes)
                         .min(self.config.max_inflight_bytes);
                     if let Some(transport) = self.io_uring.as_ref().filter(|transport| {
-                        permission == Permission::LocalOnly && transport.uses_private_read(max_read)
+                        permission == Permission::LocalOnly
+                            && transport
+                                .private_read_size()
+                                .is_some_and(|size| size <= max_read)
                     }) {
                         return HostMemory::for_file_registration(
                             bytes,

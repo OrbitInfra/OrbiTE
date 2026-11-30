@@ -322,6 +322,51 @@ fn check_direct_read_padding(strict: bool) -> Result<()> {
 }
 
 #[test]
+fn a_scalar_read_larger_than_the_cache_slot_uses_its_full_sized_bounce() -> Result<()> {
+    let Some(dir) = directory("ORBITE_EXT4_DIR") else {
+        return Ok(());
+    };
+    if !kernel() {
+        return Ok(());
+    }
+    let size = task::PRIVATE_READ_BYTES + PAGE;
+    let image = vec![0x63; size];
+    let (f, trace, start) = direct_fixture(&dir, &image, true)?;
+    // The current public cap is 64 MiB. Give the backend a valid larger fd
+    // and memory loan directly to exercise its independent scratch-size check.
+    let op = TransferOp::Read;
+    let (lease, offset) = f.engine.files.admit(&f.segment, op, 0, size)?;
+    let request = FileRequest {
+        parts: crate::segment::file::FileParts::One(crate::segment::file::FilePart {
+            local: Some(f.memory.clone()),
+            local_offset: start,
+            length: size,
+            #[cfg(feature = "gds")]
+            buffer: None,
+        }),
+        selection: crate::runtime::transport_selector::SelectionResult::plain(Transport::IoUring),
+        lease,
+        offset,
+        length: size,
+    };
+    let io = f.engine.io_uring.as_ref().unwrap();
+    let submitted = io
+        .start_host(op, &[request], 1, Instant::now() + TIMEOUT, false, None)
+        .map_err(|failure| failure.error)?;
+    let report = submitted.finish(op, None);
+    assert!(report.is_complete() && report.locally_drained);
+    assert_eq!(report.transferred_bytes, size);
+    assert_eq!(io.stats().idle_read_bytes, 0);
+    assert_eq!(trace.lock().unwrap().pushes, [1]);
+    let mut actual = vec![0; f.memory.len()];
+    f.memory.read(0, &mut actual)?;
+    assert!(actual[..start].iter().all(|&b| b == 0x9a));
+    assert!(actual[start..start + size] == image);
+    assert!(actual[start + size..].iter().all(|&b| b == 0x9a));
+    Ok(())
+}
+
+#[test]
 fn large_direct_read_with_negative_cqe_preserves_the_entire_destination() -> Result<()> {
     check_large_direct_read(None, false)
 }
@@ -352,7 +397,7 @@ fn a_new_host_owner_at_the_same_payload_address_cannot_donate() -> Result<()> {
     if !kernel() {
         return Ok(());
     }
-    const SIZE: usize = task::READ_PREFIX_BYTES;
+    const SIZE: usize = task::PRIVATE_READ_BYTES;
     let image: Vec<_> = (0..SIZE).map(|i| ((i >> 12) ^ i) as u8).collect();
     let (f, _) = observed_at(&dir, &image, true, false, false)?;
     let pool = &f.engine.io_uring.as_ref().unwrap().pool;
@@ -534,8 +579,7 @@ fn large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cq
     if !kernel() {
         return Ok(());
     }
-    const SIZE: usize = 64 << 20;
-    const SPLIT: usize = task::READ_PREFIX_BYTES;
+    const SIZE: usize = task::PRIVATE_READ_BYTES;
     let image: Vec<_> = (0..SIZE).map(|i| ((i ^ (i >> 8)) & 127) as u8).collect();
     let (f, trace, start) = direct_fixture(&dir, &image, true)?;
     let sentinel = vec![0xa5; f.memory.len()];
@@ -575,10 +619,10 @@ fn large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cq
         enters.push(observed.submits);
         drop(observed);
         let stats = f.engine.stats()?.io_uring.unwrap();
-        assert_eq!((stats.pageable_bytes, stats.idle_read_bytes), (0, SPLIT));
+        assert_eq!((stats.pageable_bytes, stats.idle_read_bytes), (0, SIZE));
         let (before, resident, discarded_resident) = pool.idle_read_residency()?;
         assert_eq!(discarded_resident, 0);
-        assert!(resident <= SPLIT - task::IDLE_DISCARD_BYTES + 65536);
+        assert!(resident <= SIZE - task::IDLE_DISCARD_BYTES + 65536);
         if prefix == SIZE {
             eprintln!("idle direct READ pages: {before} -> {resident} resident bytes");
             if std::env::var_os("ORBITE_REQUIRE_TRIM_RECEIPT").is_some() {
@@ -593,7 +637,7 @@ fn large_direct_read_reuses_only_one_private_prefix_and_publishes_exact_short_cq
         "direct READ page publication: {moved} confirmed bytes moved; {recycled} old bytes recycled"
     );
     if std::env::var_os("ORBITE_REQUIRE_PAGE_MOVE").is_some() {
-        assert!(moved >= SIZE && recycled >= SPLIT);
+        assert!(moved >= SIZE && recycled >= SIZE);
     }
     eprintln!("private READ receipts {receipts:?}; contiguous idle span; enters {enters:?}");
     assert_eq!(receipts, [1; 5]);

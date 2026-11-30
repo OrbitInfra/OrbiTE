@@ -12,12 +12,12 @@ fn failed_idle_unmap_keeps_reserved_bytes_after_eviction_and_last_drop() -> Resu
         },
         ..NATIVE
     };
-    let bytes = super::super::task::READ_PREFIX_BYTES;
+    let bytes = super::super::task::PRIVATE_READ_BYTES;
     for stage in ["close", "admission", "drop"] {
         let pool = Pool::new(IoUringConfig::default(), bytes)?;
         let state = Arc::downgrade(&pool.state);
         let mut active = pool.charge_read(bytes, Some(4096))?;
-        active.prefix = Some(Bounce::mapped(bytes, 0, &FAIL)?);
+        active.buffer = Some(Bounce::mapped(bytes, 0, &FAIL)?);
         active.finish()?;
         drop(active);
         let before = CALLS.load(Ordering::SeqCst);
@@ -45,7 +45,7 @@ fn failed_idle_unmap_keeps_reserved_bytes_after_eviction_and_last_drop() -> Resu
             .upgrade()
             .expect("the failed mapping and its charge survive final drop");
         let retained = retained.lock().unwrap();
-        assert!(retained.fault.is_some() && retained.read_prefix.is_some());
+        assert!(retained.fault.is_some() && retained.idle_buffer.is_some());
         assert_eq!(retained.stats.idle_read_bytes, bytes);
     }
     Ok(())
@@ -54,7 +54,7 @@ fn failed_idle_unmap_keeps_reserved_bytes_after_eviction_and_last_drop() -> Resu
 #[test]
 #[allow(unsafe_code)]
 fn drained_private_slot_releases_34_mib_of_whole_pages() -> Result<()> {
-    const SIZE: usize = super::super::task::READ_PREFIX_BYTES;
+    const SIZE: usize = super::super::task::PRIVATE_READ_BYTES;
     // SAFETY: sysconf returns the process page size without accessing user memory.
     let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
     for residue in [0, page] {

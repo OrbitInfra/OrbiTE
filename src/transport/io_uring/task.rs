@@ -74,7 +74,7 @@ impl Bounce {
         let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
             .map_err(std::io::Error::other)?;
         let start = self.ptr.as_ptr() as usize - owner.address.as_ptr() as usize;
-        let end = start + READ_PREFIX_BYTES;
+        let end = start + PRIVATE_READ_BYTES;
         assert!(end <= owner.length && start % page == 0 && end % page == 0);
         let mut pages = vec![0u8; owner.length.div_ceil(page)];
         // SAFETY: the original live mapping owns this entire range including
@@ -108,7 +108,7 @@ impl Bounce {
 
     // Trim only whole PMDs, including when the public range starts inside a PMD.
     pub(super) fn cold_span(&self) -> (usize, usize) {
-        let end = self.ptr.as_ptr() as usize + READ_PREFIX_BYTES;
+        let end = self.ptr.as_ptr() as usize + PRIVATE_READ_BYTES;
         let aligned_end = end - end % HUGE_PAGE;
         (aligned_end - IDLE_DISCARD_BYTES, IDLE_DISCARD_BYTES)
     }
@@ -128,7 +128,7 @@ impl Bounce {
             .map_err(std::io::Error::other)?;
         let addr = self.ptr.as_ptr() as usize;
         let base = addr & !(page - 1);
-        let len = (addr - base + READ_PREFIX_BYTES).next_multiple_of(page);
+        let len = (addr - base + PRIVATE_READ_BYTES).next_multiple_of(page);
         let mut vec = vec![0u8; len / page];
         // SAFETY: base and len cover the live cache allocation rounded to OS
         // pages. vec contains one output byte per page. The pool lock prevents reuse.
@@ -273,9 +273,9 @@ impl Scratch {
     }
 }
 
-// Keep at most one prefix per engine. The rest of a large scalar READ is
-// pageable and drops as soon as this request has its one CQE.
-pub(super) const READ_PREFIX_BYTES: usize = 64 << 20;
+// The idle slot holds one complete scalar READ. Its CQE confirms the exact
+// prefix that may be published into the caller's destination.
+pub(super) const PRIVATE_READ_BYTES: usize = 64 << 20;
 pub(super) const IDLE_DISCARD_BYTES: usize = 34 << 20;
 #[cfg(test)]
 pub(super) static PUBLISHED_BY_MOVE: std::sync::atomic::AtomicUsize =
@@ -284,25 +284,28 @@ pub(super) static PUBLISHED_BY_MOVE: std::sync::atomic::AtomicUsize =
 pub(super) static RECYCLED_BY_MOVE: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-struct SplitRead {
-    iovecs: [libc::iovec; 2],
+struct PrivateRead {
+    // Remains the authoritative CQE source even if a recycled spare replaces
+    // its mapping in the pool charge before publication.
+    source: NonNull<u8>,
     charge: super::pool::Charge,
     move_pages: bool,
 }
 
-impl SplitRead {
+impl PrivateRead {
     fn new(
         transport: &super::IoUringTransport,
         memory: DmaLease,
         file: Arc<File>,
-        length: usize,
         alignment: usize,
     ) -> Result<(Self, DmaLease, Arc<File>)> {
-        let mut charge = transport.pool.charge_read(length, Some(alignment))?;
-        match Self::prepare(transport, &memory, length, alignment, &mut charge) {
-            Ok((iovecs, move_pages)) => Ok((
+        let mut charge = transport
+            .pool
+            .charge_read(PRIVATE_READ_BYTES, Some(alignment))?;
+        match Self::prepare(transport, &memory, alignment, &mut charge) {
+            Ok((source, move_pages)) => Ok((
                 Self {
-                    iovecs,
+                    source,
                     move_pages,
                     charge,
                 },
@@ -325,10 +328,9 @@ impl SplitRead {
     fn prepare(
         transport: &super::IoUringTransport,
         memory: &DmaLease,
-        length: usize,
         alignment: usize,
         charge: &mut super::pool::Charge,
-    ) -> Result<([libc::iovec; 2], bool)> {
+    ) -> Result<(NonNull<u8>, bool)> {
         let destination = memory.address().as_ptr() as usize;
         // Mapped scratch only guarantees congruence modulo a huge page.
         let move_pages = alignment <= HUGE_PAGE
@@ -336,72 +338,44 @@ impl SplitRead {
             && destination % alignment == 0;
         if move_pages
             && charge
-                .prefix
+                .buffer
                 .as_ref()
                 .is_some_and(|p| !p.matches_destination(destination))
         {
-            charge.evict_prefix()?;
+            charge.evict_buffer()?;
         }
-        let allocate = |length, offset| {
-            if move_pages {
-                if let Ok(mapping) =
-                    Bounce::mapped(length, destination + offset, transport.mappings)
-                {
-                    return Ok(mapping);
-                }
-            }
-            Bounce::pageable(transport, length, alignment, true)
-        };
-        if charge.prefix.is_none() {
-            charge.prefix = Some(allocate(READ_PREFIX_BYTES, 0)?);
+        if charge.buffer.is_none() && move_pages {
+            charge.buffer =
+                Bounce::mapped(PRIVATE_READ_BYTES, destination, transport.mappings).ok();
         }
-        #[cfg(not(any(feature = "cuda", feature = "rdma")))]
-        if move_pages
-            && charge
-                .prefix
-                .as_ref()
-                .is_some_and(|p| p.matches_destination(destination))
-        {
-            charge.overwrite_range = Some(super::pool::OverwriteTarget {
-                owner: memory.host_owner(),
-                range: destination..destination + READ_PREFIX_BYTES,
-            });
+        if charge.buffer.is_none() {
+            charge.buffer = Some(Bounce::pageable(
+                transport,
+                PRIVATE_READ_BYTES,
+                alignment,
+                true,
+            )?);
         }
-        let remaining = length - READ_PREFIX_BYTES;
-        if remaining != 0 {
-            charge.tail = Some(allocate(remaining, READ_PREFIX_BYTES)?);
-        }
-        let prefix = charge
-            .prefix
+        let buffer = charge
+            .buffer
             .as_ref()
             .ok_or(Error::Internal("missing direct read staging"))?;
-        let move_pages = move_pages
-            && prefix.matches_destination(destination)
-            && charge
-                .tail
-                .as_ref()
-                .is_none_or(|b| b.matches_destination(destination + READ_PREFIX_BYTES));
-        // These initially absent pages receive only an existing resident prefix
-        // from the destination after a full completion. No copy populates them.
+        let move_pages = move_pages && buffer.matches_destination(destination);
+        #[cfg(not(any(feature = "cuda", feature = "rdma")))]
+        if move_pages {
+            charge.overwrite_range = Some(super::pool::OverwriteTarget {
+                owner: memory.host_owner(),
+                range: destination..destination + PRIVATE_READ_BYTES,
+            });
+        }
+        // The spare receives superseded destination pages after a full CQE.
+        // Only a successful page move populates it.
         charge.spare = if move_pages {
-            Bounce::mapped(READ_PREFIX_BYTES, destination, transport.mappings).ok()
+            Bounce::mapped(PRIVATE_READ_BYTES, destination, transport.mappings).ok()
         } else {
             None
         };
-        let iovecs = [
-            libc::iovec {
-                iov_base: prefix.ptr.as_ptr().cast(),
-                iov_len: READ_PREFIX_BYTES,
-            },
-            libc::iovec {
-                iov_base: charge
-                    .tail
-                    .as_ref()
-                    .map_or(std::ptr::null_mut(), |b| b.ptr.as_ptr().cast()),
-                iov_len: remaining,
-            },
-        ];
-        Ok((iovecs, move_pages))
+        Ok((buffer.ptr, move_pages))
     }
 
     #[allow(unsafe_code)]
@@ -413,38 +387,34 @@ impl SplitRead {
                 // SAFETY: the CQE confirmed every old destination byte is replaceable.
                 // The fresh spare and destination are exclusive private CPU mappings.
                 let moved = unsafe {
-                    super::page_publish::recycle(memory.address(), spare.ptr, READ_PREFIX_BYTES)?
+                    super::page_publish::recycle(memory.address(), spare.ptr, PRIVATE_READ_BYTES)?
                 };
                 #[cfg(test)]
                 RECYCLED_BY_MOVE.fetch_add(moved, std::sync::atomic::Ordering::Relaxed);
                 if moved != 0 {
                     // Keep the old iovec source until its authoritative bytes are published.
                     // Only the spare, containing old pages, can return to the cache.
-                    std::mem::swap(&mut self.charge.spare, &mut self.charge.prefix);
+                    std::mem::swap(&mut self.charge.spare, &mut self.charge.buffer);
                 }
             }
         }
-        let mut copied = 0;
-        for span in self.iovecs.iter() {
-            let n = span.iov_len.min(length - copied);
-            if n == 0 {
-                break;
-            }
-            let source = NonNull::new(span.iov_base.cast::<u8>())
-                .ok_or(Error::Internal("missing direct read buffer"))?;
-            // SAFETY: the confirmed prefix fits in the exclusive destination loan.
-            let dest = unsafe { memory.address().add(copied) };
-            if self.move_pages {
-                // SAFETY: both addresses belong to disjoint owned private CPU
-                // mappings. Only the single terminal CQE's prefix is published.
-                let _moved = unsafe { super::page_publish::publish(source, dest, n)? };
-                #[cfg(test)]
-                PUBLISHED_BY_MOVE.fetch_add(_moved, std::sync::atomic::Ordering::Relaxed);
-            } else {
-                // SAFETY: this CQE initialized n bytes in the disjoint scratch range.
-                unsafe { std::ptr::copy_nonoverlapping(source.as_ptr(), dest.as_ptr(), n) };
-            }
-            copied += n;
+        if self.move_pages {
+            // SAFETY: the charge still owns the private source, the exclusive
+            // destination loan is disjoint, and the CQE confirmed these bytes.
+            let _moved =
+                unsafe { super::page_publish::publish(self.source, memory.address(), length)? };
+            #[cfg(test)]
+            PUBLISHED_BY_MOVE.fetch_add(_moved, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            // SAFETY: the CQE initialized exactly this prefix of the disjoint
+            // scratch. The exclusive destination loan covers the entire prefix.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    self.source.as_ptr(),
+                    memory.address().as_ptr(),
+                    length,
+                )
+            };
         }
         Ok(())
     }
@@ -452,9 +422,9 @@ impl SplitRead {
 
 enum HostMemory {
     One(DmaLease),
-    SplitRead {
+    PrivateRead {
         memory: DmaLease,
-        private: Box<SplitRead>,
+        private: Box<PrivateRead>,
     },
     Vector {
         _loans: Vec<DmaLease>,
@@ -572,22 +542,20 @@ impl Task {
         // even when its CQE reports a shorter prefix. Keep that write private.
         let protect = request.lease.is_direct_read(operation, &file);
         if protect
-            && transport.uses_private_read(request.length)
-            && READ_PREFIX_BYTES % staging_alignment == 0
+            && transport.private_read_size() == Some(request.length)
+            && request.length % staging_alignment == 0
         {
             let (private, memory, file) =
-                SplitRead::new(transport, memory, file, request.length, staging_alignment)?;
+                PrivateRead::new(transport, memory, file, staging_alignment)?;
             let private = Box::new(private);
-            // Mixed host/device batches advance by this logical host span.
-            // Task::entry submits the two private iovecs for the single READV.
             let iov = libc::iovec {
-                iov_base: std::ptr::null_mut(),
+                iov_base: private.source.as_ptr().cast(),
                 iov_len: request.length,
             };
             return Ok((
                 Self {
                     file,
-                    memory: Some(HostMemory::SplitRead { memory, private }),
+                    memory: Some(HostMemory::PrivateRead { memory, private }),
                     length: request.length,
                     bounce: None,
                     offset: request.offset,
@@ -637,7 +605,7 @@ impl Task {
     }
 
     pub(super) fn is_private_read(&self) -> bool {
-        matches!(self.memory, Some(HostMemory::SplitRead { .. }))
+        matches!(self.memory, Some(HostMemory::PrivateRead { .. }))
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -655,9 +623,6 @@ impl Task {
         index: usize,
     ) -> squeue::Entry {
         let iovecs = match (&self.memory, &self.bounce) {
-            (Some(HostMemory::SplitRead { private, .. }), _) => {
-                &private.iovecs[..if private.charge.tail.is_some() { 2 } else { 1 }]
-            }
             (Some(HostMemory::Vector { iovecs, .. }), None) => &**iovecs,
             _ => std::slice::from_ref(iov),
         };
@@ -665,7 +630,7 @@ impl Task {
     }
     /// Retire private staging without publishing bytes or releasing the destination loan.
     pub(super) fn finish_staging(&mut self) -> Result<()> {
-        if let Some(HostMemory::SplitRead { private, .. }) = &mut self.memory {
+        if let Some(HostMemory::PrivateRead { private, .. }) = &mut self.memory {
             private.charge.finish()?;
         }
         Ok(())
@@ -691,7 +656,7 @@ impl Task {
         if operation == TransferOp::Read && result > 0 {
             let length = result as usize;
             match (&mut *memory, &self.bounce) {
-                (HostMemory::SplitRead { memory, private }, _) => {
+                (HostMemory::PrivateRead { memory, private }, _) => {
                     if private.publish(memory, length).is_err() {
                         return false;
                     }
