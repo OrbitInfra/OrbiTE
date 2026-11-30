@@ -397,7 +397,9 @@ scratch and advise transparent huge pages on complete units. If the larger
 alignment exhausts resources, preflight retries with the descriptor's
 required alignment. Both attempts share one outstanding byte charge.
 In the [scalar READ experiment](benchmarks.md#preparing-reclaimed-pages),
-the 64 MiB path submits a single contiguous private range and waits for its CQE.
+the cached scalar path submits one iovec over one private 64 MiB range.
+Only a request matching the full slot size can use it. Other direct READ
+sizes use the ordinary protected staging path.
 A drained ring can serve the next such read. A full CQE lets the engine move
 confirmed private pages into eligible, exclusively held CPU memory. After
 drain, the engine can retain one budgeted mapping and discard 34 MiB of its

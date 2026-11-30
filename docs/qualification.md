@@ -818,6 +818,9 @@ when the ring was created in a warmup. For the 64 MiB scalar experiment,
 the [paired ext4 controls](benchmarks.md#preparing-reclaimed-pages) check
 the destination and guards after truncation and late errors, and measure
 the four performance limits separately against fixed OrbiTE and frozen TENT.
+An internal boundary test submits a request one page larger than the private
+slot to the task owner and checks that the entire range uses ordinary protected
+staging. Public admission currently caps transfers at 64 MiB.
 In two paired x86 runs, the warmed scalar path reused the drained ring and
 moved 34 MiB on each of five public overwrites per toolchain and host.
 With three fresh processes of 100 measured reads, Rust 1.85 missed the

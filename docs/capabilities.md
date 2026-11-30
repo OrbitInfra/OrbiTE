@@ -92,7 +92,9 @@ owner publishes only the CQE-confirmed prefix from private storage. A negative
 CQE publishes no bytes for that request. The [external-vector controls](qualification.md#local-file-segments)
 exercise this rule across independent registrations, including unregistration
 while a real completion is held. For explicit padding, a direct host READ
-advances over the gap in its private buffer. The public 64 MiB direct READ
+advances over the gap in its private buffer. A 64 MiB scalar direct READ
+uses one private iovec when the pageable cache is enabled for this route.
+The public 64 MiB direct READ
 meets its CPU and RSS limits with resident-page reuse on two x86 hosts.
 Rust 1.85 missed the throughput and p99 limits on one host. The [single- and two-extent measurements](benchmarks.md#preparing-reclaimed-pages)
 report the submission and publication costs. The

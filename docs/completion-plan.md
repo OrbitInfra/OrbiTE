@@ -244,6 +244,7 @@ Done:
   stable met all four limits. Rust 1.85 reached 2.976 GiB/s against a
   3.110 GiB/s minimum and 30.686 ms p99 against a 30.072 ms maximum.
   Both compilers passed on the [second host](https://github.com/OrbitInfra/OrbiTE/actions/runs/46333204104).
+  The protected scalar path now owns one iovec for the full 64 MiB slot.
   The scalar performance gate remains open.
   The [external-vector controls](qualification.md#local-file-segments) cover
   a separate consumer shape with independent registrations and a readable tail.
