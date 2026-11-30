@@ -1,11 +1,12 @@
 {
-  "demand": "384ec8819ed537237093700579c6d37142879841",
-  "inventory": "4b72fda89f34eaf15817a6e83a607b748a7c89f1",
+  "mode": "drained-ring",
   "candidate_witness": {
-    "revision": "ce8e79bb36fa72ae9e7d6b985474894413767cae",
+    "revision": "ca9365a9857ec8d2f7a8a1266455f25dd70bab97",
     "env": {},
     "counts": {
-      "^STOCK_OVERWRITE_DONOR eligible_bytes=35651584 resident_bytes_moved=35651584$": 5
+      "^STOCK_OVERWRITE_DONOR eligible_bytes=35651584 resident_bytes_moved=35651584$": 5,
+      "^STOCK_PROTECTED_RING reused=0$": 1,
+      "^STOCK_PROTECTED_RING reused=1$": 5
     }
   }
 }

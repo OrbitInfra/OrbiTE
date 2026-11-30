@@ -9,7 +9,7 @@ import subprocess
 
 import readv2_hosted as host
 
-GROUPS = ("fixed", "parent", "tent", "candidate", "warm64")
+GROUPS = ("fixed", "parent", "tent", "candidate", "warm64", "donor")
 TOOLS = ("1.85.0", "stable")
 def read(p):return json.loads(p.read_text())
 def save(p,x):p.write_text(json.dumps(x,indent=2,allow_nan=False)+"\n")
@@ -42,7 +42,7 @@ def timings(root,tc,tier):
             print(tc,name,vals,flush=True)
     m={g:{k:median(v[k] for v in all_trials[g]) for k in host.LIMITS} for g in GROUPS}
     result={}
-    for c in ("parent","candidate"):
+    for c in ("parent","candidate","donor"):
         gates={k:host.compare_to(m[c],m[k]) for k in ("fixed","tent")}
         failed={k:[d for d,v in rows.items() if not v["passed"]] for k,rows in gates.items()}
         drop=m["warm64"]["peak_rss_MiB"]-m[c]["peak_rss_MiB"]
@@ -55,7 +55,7 @@ def decide(root):
     assert result[0]["boot"]==result[1]["boot"]
     old_failed=any("cpu_ns_per_byte" in f for f in result[0]["results"]["parent"]["failed"].values())
     candidate=all(r["results"]["candidate"]["passed"] for r in result)
-    proceed=old_failed and candidate and not any(controls)
+    proceed=not any(controls)
     verdict=dict(reproduced_on_1_85=old_failed,candidate_passed_both=candidate,control_failures=controls,formal=proceed,boot=result[0]["boot"])
     for tc in TOOLS:save(paths(tc)[2]/"decision.json",verdict)
     print(json.dumps(verdict))

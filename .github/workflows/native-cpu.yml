@@ -1,4 +1,4 @@
-name: Compare resident-page loans on single direct reads
+name: Compare drained scalar rings on direct reads
 on:
   workflow_dispatch:
 permissions:
@@ -80,7 +80,7 @@ jobs:
         env:
           JOB_TOOLCHAIN: "stable"
         run: python3 -B benches/exact_pages.py screen
-      - name: Decide whether the paired profile warrants a full measurement
+      - name: Check matching hosts and protection controls before the paired measurement
         id: decide
         run: python3 -B benches/exact_pages.py decide
       - name: Full matched comparison on 1.85.0
@@ -93,10 +93,10 @@ jobs:
         env:
           JOB_TOOLCHAIN: "stable"
         run: python3 -B benches/exact_pages.py formal
-      - name: Measure resident ownership and complete overwrite and read costs on both compilers
+      - name: Verify live resident donations and drained native ring reuse under the frozen caller
         run: |
           for toolchain in 1.85.0 stable; do
-            JOB_TOOLCHAIN="$toolchain" python3 -B benches/resident_phases.py
+            JOB_TOOLCHAIN="$toolchain" python3 -B benches/ring_witness.py
           done
       - uses: actions/upload-artifact@v7.0.2
         if: always()

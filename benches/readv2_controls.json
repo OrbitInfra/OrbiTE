@@ -168,6 +168,14 @@
       "occurrences": {
         "OVERWRITE_RECEIPT moved=35651584 cold_resident=35651584": 3
       }
+    },
+    {
+      "name": "protected_scalar_reuses_one_drained_ring_and_retires_failed_ring",
+      "full": "transport::io_uring::tests::inline::group::protected_scalar_reuses_one_drained_ring_and_retires_failed_ring",
+      "env": {},
+      "patterns": [
+        "PROTECTED_RING setups=1,1,1,2 one_sqe_per_read=1 failed_bytes=0"
+      ]
     }
   ]
 }
