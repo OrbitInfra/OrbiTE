@@ -19,8 +19,10 @@ a CPU-only engine in that build does not load it. A missing library or required
 export returns `Unavailable` naming `libibverbs.so.1`. Runtime RDMA still needs
 the host provider and devices. The engine and OrbitRDMA use Rust for progress, resource ownership and port queries.
 
-The `rdma` feature uses OrbitRDMA 0.2.1 for every native verbs operation. The
-combined `rdma,cuda` build also selects its dma-buf and mlx5 provider support.
+The `rdma` feature uses OrbitRDMA 0.3.0 for every native verbs operation. The
+combined `rdma,cuda` build enables OrbitRDMA’s `mlx5` feature for DevX keys.
+That feature also enables the standard `dmabuf` interface. The selected PD’s
+provider determines whether it can import a particular export.
 OrbiTE retains CUDA allocation/export lifetimes, peer grants, rail selection
 and progress scheduling. Payloads use RDMA READ/WRITE. Grant completion uses a
 fenced SEND or SEND_WITH_INV, depending on the grant. OrbitRDMA's

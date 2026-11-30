@@ -624,9 +624,11 @@ checks its identity and verifies the absence of network/thread syscalls.
 ## RDMA resource owners
 
 OrbitRDMA owns the native ABI, device and port queries, protection domains, RC
-transitions, Linux GID inventory, per-PD key history, host MR/MW operations, async and CQ events, dma-buf registration,
-mlx5 DevX keys and native destruction. OrbiTE retains CUDA export FDs and
-arbitrates loans across transports. It submits READ/WRITE and completion-message SEND/RECV
+transitions, Linux GID inventory, per-PD key history, host MR/MW operations, async and CQ events, standard verbs dma-buf registration,
+mlx5-specific DevX keys and native destruction. OrbiTE retains CUDA export FDs and
+arbitrates loans across transports. A cached registration lends its native MR
+and registered IOVA together. Grant and local-key checks use this IOVA even
+when the verbs MR records the dma-buf file offset. It submits READ/WRITE and completion-message SEND/RECV
 through OrbitRDMA's `verbs::post`. The completion message uses one signaled,
 fenced work request and one scatter/gather entry. Only the progress lane polls
 its shared CQs, including for grants with private QPs. The lane uses `verbs::poll_batch` on its own CQs and dispatches the entire returned prefix. It matches both the non-repeating work namespace and the QPN.

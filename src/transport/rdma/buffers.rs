@@ -518,7 +518,7 @@ impl MemoryRegion {
         }
         Ok(())
     }
-    fn handle(&self) -> Result<*mut std::ffi::c_void> {
+    fn handle(&self) -> Result<orbit_rdma::provider::RegisteredMr> {
         let state = self
             .state
             .lock()
@@ -577,7 +577,7 @@ impl MrLease {
         self.owner.gpu_domain.get().copied()
     }
 
-    pub(super) fn handle(&self) -> Result<*mut std::ffi::c_void> {
+    pub(super) fn handle(&self) -> Result<orbit_rdma::provider::RegisteredMr> {
         self.owner.handle()
     }
     pub(super) fn release(&mut self) -> Result<()> {

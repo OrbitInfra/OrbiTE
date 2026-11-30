@@ -286,17 +286,20 @@ unsafe extern "C" fn register_memory(
     // SAFETY: The grant supplies exclusive MR handle storage and retains the device and
     // registered bytes through deregistration.
     unsafe {
-        (*h).native.mr = Box::into_raw(Box::new(FakeMr {
-            private_pd,
-            device,
-            address: address as usize,
-            length,
-            local_only: true,
-            window_bind,
-            qps: AtomicUsize::new(0),
-            windows: AtomicUsize::new(0),
-        }))
-        .cast();
+        (*h).native.mr = orbit_rdma::provider::RegisteredMr::from_raw(
+            Box::into_raw(Box::new(FakeMr {
+                private_pd,
+                device,
+                address: address as usize,
+                length,
+                local_only: true,
+                window_bind,
+                qps: AtomicUsize::new(0),
+                windows: AtomicUsize::new(0),
+            }))
+            .cast(),
+            address as u64,
+        );
     }
     #[cfg(feature = "cuda")]
     AFTER_REGISTER.with(|slot| {
@@ -417,19 +420,22 @@ unsafe extern "C" fn prepare_grant(
                     .fetch_add(1, Ordering::SeqCst);
             }
             device.mrs.fetch_add(1, Ordering::SeqCst);
-            (*memory).native.mr = Box::into_raw(Box::new(FakeMr {
-                private_pd: (*h).private_pd.cast(),
-                device,
-                address: bytes as usize,
-                length,
-                local_only: false,
-                window_bind: permission != 0 && !(*memory).native.remote_mr,
-                qps: AtomicUsize::new(0),
-                windows: AtomicUsize::new(0),
-            }))
-            .cast();
+            (*memory).native.mr = orbit_rdma::provider::RegisteredMr::from_raw(
+                Box::into_raw(Box::new(FakeMr {
+                    private_pd: (*h).private_pd.cast(),
+                    device,
+                    address: bytes as usize,
+                    length,
+                    local_only: false,
+                    window_bind: permission != 0 && !(*memory).native.remote_mr,
+                    qps: AtomicUsize::new(0),
+                    windows: AtomicUsize::new(0),
+                }))
+                .cast(),
+                bytes as u64,
+            );
         } else {
-            let mr = &*(*memory).native.mr.cast::<FakeMr>();
+            let mr = &*(*memory).native.mr.as_raw().cast::<FakeMr>();
             assert_eq!(
                 mr.window_bind,
                 permission != 0 && !(*memory).native.gpu_parent
@@ -438,20 +444,21 @@ unsafe extern "C" fn prepare_grant(
                 bytes as usize >= mr.address && bytes as usize + length <= mr.address + mr.length
             );
         }
-        (*(*memory).native.mr.cast::<FakeMr>())
+        (*(*memory).native.mr.as_raw().cast::<FakeMr>())
             .qps
             .fetch_add(1, Ordering::SeqCst);
         qp.grants.lock().unwrap().insert(
             memory as usize,
             FakeGrant {
-                mr: (*memory).native.mr as usize,
+                mr: (*memory).native.mr.as_raw() as usize,
                 window: 0,
                 address: bytes as u64,
                 length,
                 permission,
             },
         );
-        qp.mr.store((*memory).native.mr as usize, Ordering::Release);
+        qp.mr
+            .store((*memory).native.mr.as_raw() as usize, Ordering::Release);
         qp.bytes.store(bytes as u64, Ordering::Release);
         qp.length.store(length, Ordering::Release);
         qp.first_id.store(0, Ordering::Release);
@@ -477,7 +484,7 @@ unsafe extern "C" fn prepare_grant(
             0,
             // SAFETY: The caller retains the grant registration and its handle storage through
             // this callback.
-            unsafe { (*memory).native.mr } as usize,
+            unsafe { (*memory).native.mr.as_raw() } as usize,
             Ordering::AcqRel,
             Ordering::Acquire,
         );
@@ -487,7 +494,7 @@ unsafe extern "C" fn prepare_grant(
         FakeGrant {
             // SAFETY: The caller retains the grant registration and its handle storage through
             // this callback.
-            mr: unsafe { (*memory).native.mr } as usize,
+            mr: unsafe { (*memory).native.mr.as_raw() } as usize,
             // SAFETY: The caller retains the grant registration and its handle storage through
             // this callback.
             window: unsafe { (*memory).native.mw } as usize,
@@ -548,17 +555,20 @@ unsafe extern "C" fn open(
             // SAFETY: The grant supplies exclusive MR handle storage and retains the device and
             // registered bytes through deregistration.
             unsafe {
-                (*memory).native.mr = Box::into_raw(Box::new(FakeMr {
-                    private_pd: pd,
-                    device,
-                    address: bytes as usize,
-                    length,
-                    local_only: false,
-                    window_bind: false,
-                    qps: AtomicUsize::new(0),
-                    windows: AtomicUsize::new(0),
-                }))
-                .cast();
+                (*memory).native.mr = orbit_rdma::provider::RegisteredMr::from_raw(
+                    Box::into_raw(Box::new(FakeMr {
+                        private_pd: pd,
+                        device,
+                        address: bytes as usize,
+                        length,
+                        local_only: false,
+                        window_bind: false,
+                        qps: AtomicUsize::new(0),
+                        windows: AtomicUsize::new(0),
+                    }))
+                    .cast(),
+                    bytes as u64,
+                );
             }
             // SAFETY: The private PD is retained by its dependent QPs and MRs; this access is
             // within their lifetime.
@@ -698,7 +708,7 @@ unsafe extern "C" fn window(
     if bind {
         // SAFETY: The caller retains the grant registration and its handle storage through this
         // callback.
-        let mr = unsafe { (*memory).native.mr } as usize;
+        let mr = unsafe { (*memory).native.mr.as_raw() } as usize;
         assert_eq!(native_window.mr.swap(mr, Ordering::SeqCst), 0);
         // SAFETY: The registration owns the boxed FakeMr while the grant or posted message refers
         // to it.
@@ -928,7 +938,7 @@ unsafe extern "C" fn post(
     let first_mr = device.first_payload_mr.load(Ordering::Acquire);
     // SAFETY: The caller retains the grant registration and its handle storage through this
     // callback.
-    let own_mr = unsafe { (*memory).native.mr } as usize;
+    let own_mr = unsafe { (*memory).native.mr.as_raw() } as usize;
     if mode.starts_with("copy_cross_hold") && own_mr == first_mr && accepted > 0 {
         // A post can refill a slice or fill the whole CQ. Hold one exact WR
         // from the first private registration, leaving credit for other chunks.
@@ -1067,7 +1077,7 @@ unsafe extern "C" fn post_receive(
     assert_ne!(
         // SAFETY: The caller retains the grant registration and its handle storage through this
         // callback.
-        unsafe { (*memory).native.mr },
+        unsafe { (*memory).native.mr.as_raw() },
         qp.mr.load(Ordering::Acquire) as *mut c_void
     );
     // SAFETY: The posting owner provides exclusive writable result storage for this callback.
@@ -1079,7 +1089,7 @@ unsafe extern "C" fn post_receive(
     }
     // SAFETY: The registration owns the boxed FakeMr while the grant or posted message refers to
     // it.
-    let mr = unsafe { (*memory).native.mr.cast::<FakeMr>() };
+    let mr = unsafe { (*memory).native.mr.as_raw().cast::<FakeMr>() };
     assert_eq!(
         // SAFETY: The registration owns the boxed FakeMr while the grant or posted message refers
         // to it.
@@ -1135,12 +1145,12 @@ unsafe extern "C" fn send_completion(
     assert_ne!(
         // SAFETY: The caller retains the grant registration and its handle storage through this
         // callback.
-        unsafe { (*memory).native.mr },
+        unsafe { (*memory).native.mr.as_raw() },
         qp.mr.load(Ordering::Acquire) as *mut c_void
     );
     // SAFETY: The registration owns the boxed FakeMr while the grant or posted message refers to
     // it.
-    let mr = unsafe { (*memory).native.mr.cast::<FakeMr>() };
+    let mr = unsafe { (*memory).native.mr.as_raw().cast::<FakeMr>() };
     // SAFETY: The registration owns the boxed FakeMr while the grant or posted message refers to
     // it.
     assert_eq!(unsafe { &*mr }.address, address as usize);
@@ -1503,7 +1513,7 @@ unsafe extern "C" fn mr(h: *mut sys::MemoryHandles) -> c_int {
     }
     // SAFETY: The registration owns the boxed FakeMr while the grant or posted message refers to
     // it.
-    let state = unsafe { &*handles.mr.cast::<FakeMr>() };
+    let state = unsafe { &*handles.mr.as_raw().cast::<FakeMr>() };
     // SAFETY: The device outlives this dependent resource; the fixture installs its pointer when
     // constructing the resource.
     let device = unsafe { &*state.device };
@@ -1556,9 +1566,9 @@ unsafe extern "C" fn mr(h: *mut sys::MemoryHandles) -> c_int {
     // SAFETY: This handle owns the Box installed by the matching fixture constructor; successful
     // teardown consumes it once.
     unsafe {
-        drop(Box::from_raw(handles.mr.cast::<FakeMr>()));
+        drop(Box::from_raw(handles.mr.as_raw().cast::<FakeMr>()));
     }
-    handles.mr = std::ptr::null_mut();
+    handles.mr = Default::default();
     0
 }
 

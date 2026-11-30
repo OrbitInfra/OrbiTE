@@ -16,11 +16,16 @@ unsafe extern "C" fn create(
     let (device, mr, native) = unsafe {
         (
             &*(*handles).context.cast::<FakeDevice>(),
-            &*(*memory).native.mr.cast::<FakeMr>(),
+            &*(*memory).native.mr.as_raw().cast::<FakeMr>(),
             &mut *memory,
         )
     };
     assert!(mr.local_only && !mr.window_bind && mr.private_pd.is_null());
+    assert_eq!(
+        native.mr,
+        orbit_rdma::provider::RegisteredMr::from_raw(native.mr.as_raw(), mr.address as u64),
+        "a cached GPU grant must carry the IOVA of its original registration"
+    );
     assert!(
         address >= mr.address as u64
             && address + u64::from(length) <= (mr.address + mr.length) as u64
@@ -39,7 +44,7 @@ unsafe extern "C" fn create(
     let window = Box::into_raw(Box::new(FakeWindow {
         device,
         index: key >> 8,
-        mr: AtomicUsize::new(native.mr as usize),
+        mr: AtomicUsize::new(native.mr.as_raw() as usize),
         bound: AtomicBool::new(!probe),
         qp_alive: AtomicBool::new(!probe),
         qp: AtomicUsize::new(0),
@@ -57,7 +62,12 @@ unsafe extern "C" fn create(
         let grant = grants.get_mut(&(memory as usize)).unwrap();
         assert_eq!(
             (grant.mr, grant.address, grant.length, grant.permission),
-            (native.mr as usize, address, length as usize, permission)
+            (
+                native.mr.as_raw() as usize,
+                address,
+                length as usize,
+                permission
+            )
         );
         grant.window = window as usize;
         // SAFETY: this uniquely owned window is still pinned by the grant.

@@ -253,7 +253,7 @@ unsafe extern "C" fn register(
     if code == 0 {
         // SAFETY: The registration retains this native ibv_mr until the deregistration call
         // returns.
-        let mr = unsafe { &*(*h).native.mr.cast::<ffi::ibv_mr>() };
+        let mr = unsafe { &*(*h).native.mr.as_raw().cast::<ffi::ibv_mr>() };
         // SAFETY: The callback borrows the live protection-domain handle from its device owner.
         assert_eq!(mr.pd.cast::<std::ffi::c_void>(), unsafe { (*device).pd });
         let mut trace = TRACE.get().unwrap().lock().unwrap();
@@ -279,7 +279,7 @@ unsafe extern "C" fn post(
     let qp = unsafe { &*(*h).qp.cast::<ffi::ibv_qp>() };
     // SAFETY: The registration retains this native ibv_mr until the deregistration call returns.
     assert_eq!(qp.pd, unsafe {
-        (*(*memory).native.mr.cast::<ffi::ibv_mr>()).pd
+        (*(*memory).native.mr.as_raw().cast::<ffi::ibv_mr>()).pd
     });
     // SAFETY: The live verbs context retains its device and the provider-owned NUL-terminated
     // name during inspection.
@@ -757,7 +757,11 @@ unsafe extern "C" fn destroy_cq(h: *mut sys::CqHandles) -> c_int {
             );
             drop(connection);
             if let Some(grant) = state.resources.as_ref().and_then(|r| r.grant.as_ref()) {
-                assert!(trace.active_mrs.contains(&(grant.handles.mr as usize)));
+                assert!(
+                    trace
+                        .active_mrs
+                        .contains(&(grant.handles.mr.as_raw() as usize))
+                );
                 let offset = (grant.buffer.address().as_ptr() as u64
                     - trace.memory.as_ref().unwrap().base_address())
                     as usize;
@@ -845,7 +849,11 @@ unsafe extern "C" fn destroy_cq(h: *mut sys::CqHandles) -> c_int {
                     let c = resources.connection.lock().unwrap();
                     c.closed && c.handles.qp.is_null()
                 });
-                assert!(trace.active_mrs.contains(&(grant.handles.mr as usize)));
+                assert!(
+                    trace
+                        .active_mrs
+                        .contains(&(grant.handles.mr.as_raw() as usize))
+                );
                 let offset = (grant.buffer.address().as_ptr() as u64
                     - trace.memory.as_ref().unwrap().base_address())
                     as usize;
@@ -983,7 +991,7 @@ unsafe extern "C" fn destroy_cq(h: *mut sys::CqHandles) -> c_int {
 
 unsafe extern "C" fn deregister(h: *mut sys::MemoryHandles) -> c_int {
     // SAFETY: The registration owner keeps its MR handle slot valid through the callback.
-    let mr = unsafe { (*h).native.mr } as usize;
+    let mr = unsafe { (*h).native.mr.as_raw() } as usize;
     // SAFETY: The registration owner retains the MR and backing through the deregistration
     // attempt.
     let code = unsafe { (sys::REAL.deregister)(h) };
