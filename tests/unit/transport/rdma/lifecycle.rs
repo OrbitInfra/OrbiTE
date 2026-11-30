@@ -39,7 +39,7 @@ fn matches(context: *mut ffi::ibv_context, trace: &Trace) -> bool {
 unsafe extern "C" fn deregister(h: *mut sys::MemoryHandles) -> c_int {
     let mut trace = TRACE.get().unwrap().lock().unwrap();
     // SAFETY: The registration retains this native ibv_mr until the deregistration call returns.
-    let mr = unsafe { (*h).native.mr.cast::<ffi::ibv_mr>() };
+    let mr = unsafe { (*h).native.mr.as_raw().cast::<ffi::ibv_mr>() };
     if trace.mode != "mr-cleanup-error" || !trace.target || mr.is_null() {
         // SAFETY: The registration owner retains the MR and backing through the deregistration
         // attempt.
@@ -73,7 +73,7 @@ unsafe extern "C" fn deregister(h: *mut sys::MemoryHandles) -> c_int {
     trace.error = unsafe { (sys::REAL.deregister)(h) };
     assert_eq!(trace.error, libc::EIO);
     // SAFETY: The registration owner keeps its MR handle slot valid through the callback.
-    assert_eq!(unsafe { (*h).native.mr } as usize, trace.mr);
+    assert_eq!(unsafe { (*h).native.mr.as_raw() } as usize, trace.mr);
     println!(
         "ORBITE_COMMAND_ERROR {{\"kind\":\"mr\",\"code\":{},\"attempts\":{},\"mr\":{},\"pd\":{},\"syscall_fault_injection\":true}}",
         trace.error, trace.attempts, trace.mr, trace.pd
@@ -102,7 +102,7 @@ unsafe extern "C" fn dealloc_window(h: *mut sys::MemoryHandles) -> c_int {
         return unsafe { (sys::REAL.dealloc_window)(h) };
     }
     // SAFETY: The registration owner keeps its MR handle slot valid through the callback.
-    trace.mr = unsafe { (*h).native.mr } as usize;
+    trace.mr = unsafe { (*h).native.mr.as_raw() } as usize;
     trace.mw = mw as usize;
     trace.pd = native.pd as usize;
     trace.context = native.context as usize;

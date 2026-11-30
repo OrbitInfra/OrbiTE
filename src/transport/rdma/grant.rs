@@ -222,7 +222,7 @@ impl GrantResources {
                 Error::Unquiesced { operation, code } => (operation, code),
                 _ => ("RDMA MR borrow release", libc::EIO),
             })?;
-            self.handles.mr = std::ptr::null_mut();
+            self.handles.mr = Default::default();
         }
         if let Some(message) = &mut self.message {
             message.close(verbs)?;
