@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          .github/scripts/install-native-deps.sh cmake g++ git curl time strace python3-dev libgoogle-glog-dev libgflags-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libibverbs-dev libcurl4-openssl-dev libssl-dev libcli11-dev liburing-dev clang-18 libclang-18-dev
+          python3 .github/scripts/qualify-noble-deps.py cmake g++ git curl time strace python3-dev libgoogle-glog-dev libgflags-dev libnuma-dev libyaml-cpp-dev libjsoncpp-dev libibverbs-dev libcurl4-openssl-dev libssl-dev libcli11-dev liburing-dev clang-18 libclang-18-dev
           python3 tests/reference/run.py --fetch-reference --output "$RUNNER_TEMP/oracle"
           python3 -I -B tests/reference/test_manifest.py "$RUNNER_TEMP/oracle/manifest.json"
       - name: Build frozen public callers and test short reads, late errors and buffer ownership on 1.85.0
