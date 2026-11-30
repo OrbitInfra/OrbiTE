@@ -1,4 +1,4 @@
-name: Verify single-buffer ext4 direct reads
+name: Qualify protected direct read geometry
 on:
   workflow_dispatch:
 permissions:
@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      RUNNER_SLOT: single-buffer-independent-x86
+      RUNNER_SLOT: ext4-device-geometry-independent-x86
       CC: gcc
       CXX: g++
       LIBCLANG_PATH: /usr/lib/llvm-18/lib
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: single-buffer-cpu-evidence
+          name: geometry-cpu-evidence
           path: |
             ${{ runner.temp }}/readv2-1.85.0/receipts/
             ${{ runner.temp }}/readv2-stable/receipts/

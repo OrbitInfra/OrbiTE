@@ -129,6 +129,33 @@
         "ORBITE_REQUIRE_PAGE_MOVE": "1",
         "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
       }
+    },
+    {
+      "name": "scalar_direct_readv_partitions_only_at_valid_device_boundaries",
+      "full": "segment::file::direct::tests::scalar_direct_readv_partitions_only_at_valid_device_boundaries",
+      "env": {
+        "ORBITE_REQUIRE_PAGE_MOVE": "1",
+        "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+      },
+      "patterns": []
+    },
+    {
+      "name": "padded_vectors_apply_device_memory_and_offset_alignment_independently",
+      "full": "segment::file::direct::tests::padded_vectors_apply_device_memory_and_offset_alignment_independently",
+      "env": {
+        "ORBITE_REQUIRE_PAGE_MOVE": "1",
+        "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+      },
+      "patterns": []
+    },
+    {
+      "name": "a_new_host_owner_at_the_same_payload_address_cannot_donate",
+      "full": "transport::io_uring::tests::inline::group::a_new_host_owner_at_the_same_payload_address_cannot_donate",
+      "env": {
+        "ORBITE_REQUIRE_PAGE_MOVE": "1",
+        "ORBITE_REQUIRE_TRIM_RECEIPT": "1"
+      },
+      "patterns": []
     }
   ]
 }
