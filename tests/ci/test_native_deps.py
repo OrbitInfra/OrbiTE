@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class NativeDependencies(unittest.TestCase):
     def run_case(self, failures, packages=("g++", "libibverbs-dev"), *,
-                 interrupted_install=False, repair_fails=False):
+                 interrupted_install=False, repair_fails=False, fallback_mirror=""):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             scripts = {
@@ -31,6 +31,9 @@ fi
                 "apt-get": '''#!/bin/bash
 set -eu
 printf '%s\\n' "$*" >> "$RUNNER_TEMP/apt-log"
+if [[ $* == *'Dir::Etc::sourcelist='* && ${!#} == update ]]; then
+    cat "$RUNNER_TEMP/orbite-ubuntu.sources" >> "$RUNNER_TEMP/apt-log"
+fi
 if [[ -f $RUNNER_TEMP/dpkg-dirty ]]; then
     echo 'dpkg was interrupted; configure it before apt' >&2
     exit 100
@@ -58,6 +61,7 @@ exec "$@"
             result = subprocess.run(["bash", str(ROOT / ".github/scripts/install-native-deps.sh"), *packages],
                                     env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
                                          "RUNNER_TEMP": temp, "FAILURES": str(failures),
+                                         "ORBITE_APT_FALLBACK_MIRROR": fallback_mirror,
                                          "INTERRUPTED_INSTALL": str(int(interrupted_install)),
                                          "REPAIR_FAILS": str(int(repair_fails))},
                                     capture_output=True, text=True, timeout=10)
@@ -85,6 +89,14 @@ exec "$@"
         self.assertIn("mirror=https://archive.ubuntu.com/ubuntu", result.stdout)
         self.assertIn("Dir::Etc::sourcelist=", apt)
         self.assertIn("succeeded on attempt 2/3", result.stdout)
+
+    def test_container_fallback_uses_signed_mirror_for_updates_and_security(self):
+        mirror = "https://azure.archive.ubuntu.com/ubuntu"
+        result, count, apt = self.run_case(1, fallback_mirror=mirror)
+        self.assertEqual((result.returncode, count), (0, 2), result.stderr)
+        for suites in ("noble noble-updates", "noble-security"):
+            self.assertIn(f"URIs: {mirror}\nSuites: {suites}\nComponents: main universe\n"
+                          "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg", apt)
 
     def test_exhaustion_remains_fatal(self):
         result, count, apt = self.run_case(3)

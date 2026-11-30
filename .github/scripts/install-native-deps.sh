@@ -14,7 +14,10 @@ fi
 sources="${RUNNER_TEMP:?RUNNER_TEMP must name the CI scratch directory}/orbite-ubuntu.sources"
 mkdir -p "$RUNNER_TEMP/orbite-apt-sourceparts"
 case "$(dpkg --print-architecture)" in
-    amd64) archive_uri=https://archive.ubuntu.com/ubuntu; security_uri=https://security.ubuntu.com/ubuntu ;;
+    amd64)
+        archive_uri=${ORBITE_APT_FALLBACK_MIRROR:-https://archive.ubuntu.com/ubuntu}
+        security_uri=${ORBITE_APT_FALLBACK_MIRROR:-https://security.ubuntu.com/ubuntu}
+        ;;
     arm64) archive_uri=https://ports.ubuntu.com/ubuntu-ports; security_uri=$archive_uri ;;
     *) echo 'unsupported CI package architecture' >&2; exit 1 ;;
 esac
@@ -31,6 +34,8 @@ Suites: noble-security
 Components: main universe
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 SOURCES
+privilege=()
+if (( EUID != 0 )); then privilege=(sudo); fi
 for attempt in 1 2 3; do
     source_file=''
     mirror=runner-default
@@ -38,7 +43,7 @@ for attempt in 1 2 3; do
     echo "Native dependencies attempt $attempt/3: mirror=$mirror packages=${missing[*]} (180 s bound)"
     # An expired install may leave dpkg half-configured. Repair it before the
     # next apt call, inside the same bound; never retry tests or extend the bound.
-    if sudo timeout --kill-after=10s 180 bash -c '
+    if "${privilege[@]}" timeout --kill-after=10s 180 bash -c '
         set -euo pipefail
         attempt=$1; source_file=$2; shift 2
         if ((attempt > 1)); then

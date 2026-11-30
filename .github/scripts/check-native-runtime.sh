@@ -23,7 +23,8 @@ python3 scripts/check-python-artifacts.py "$out/wheel"/*.whl
 python3 scripts/check-no-native-link.py "$out/wheel"/*.whl
 mkdir -p "$out/image/headers"
 cp -a /usr/include/infiniband /usr/include/rdma "$out/image/headers/"
-cp tests/fixtures/no-native-runtime/Dockerfile "$out/image/"
+cp tests/fixtures/no-native-runtime/Dockerfile .github/scripts/install-native-deps.sh \
+  /etc/ssl/certs/ca-certificates.crt "$out/image/"
 docker build -t orbite-no-native-runtime "$out/image"
 # The real-file controls need ext4 and an unrestricted io_uring syscall. This
 # changes neither installed userspace libraries nor the absence checks.
