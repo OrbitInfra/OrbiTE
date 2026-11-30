@@ -732,6 +732,36 @@ tighter reference allowed 11.523 ms. Stable already met its p99 limit on
 this boot. Both toolchains used three fresh processes per implementation
 and 100 timed reads per process. [Geometry, lighter tracing and untraced trials](https://github.com/OrbitInfra/OrbiTE/actions/runs/46419424135)
 
+A second x86 boot compared the alignment-checked 1,024-iovec candidate with its one-iovec parent,
+both frozen sources and full-hot reuse. Each implementation used three fresh
+processes per compiler and 100 untraced byte-checked reads per process. The
+limits below use the tighter frozen reference for each metric.
+
+| Compiler | GiB/s (minimum) | p99 ms (maximum) | CPU ns/B | Peak RSS MiB | Saving vs full-hot MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rust 1.85 | 6.346 (6.260) | 14.676 (11.727) | 0.1180 | 353.52 | 33.98 |
+| Stable | 6.340 (6.426) | 11.777 (11.229) | 0.1180 | 353.58 | 35.68 |
+
+Both compilers met their CPU and RSS limits. The 1,024-iovec layout missed
+the p99 limit on both and was removed. The one-iovec parent measured
+12.015 ms p99 on Rust 1.85 and 13.007 ms on stable. Each process preallocated
+its own ext4 file. This comparison establishes a public performance miss, but
+its timings do not isolate file placement. On each compiler all 15 controls
+passed, including full data verification, concurrent truncation, late errors
+and the fallback to one descriptor on stricter direct-I/O alignment.
+[Independent public x86 comparison](https://github.com/OrbitInfra/OrbiTE/actions/runs/46426718725)
+
+A separate layout control ran both compilers against one open ext4 inode and
+checked its physical extents before and after every process. It changed the
+private scratch and dedicated host destination together to use base pages.
+Both implementations kept a single iovec. On Rust 1.85, all four traced
+reads changed from three root BIOs (largest 62.56 MiB) to 64 (largest 1 MiB).
+The untraced p99 rose from 32.131 to 34.420 ms on Rust 1.85 and from 28.680
+to 34.983 ms on stable. CPU rose from 0.1134 to 0.1905 ns/B and from 0.1118
+to 0.1918 ns/B, respectively. Reproducing the frozen source's root BIO size
+did not recover its performance. [Page layout, same-inode trials and exact
+block coverage](https://github.com/OrbitInfra/OrbiTE/actions/runs/46434395513)
+
 #### Consumer file vectors
 
 An x86-64 ext4 comparison on `ad18ae1` used the public

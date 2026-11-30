@@ -246,8 +246,12 @@ Done:
   Both compilers passed on the [second host](https://github.com/OrbitInfra/OrbiTE/actions/runs/46333204104).
   The [block and CQE trace](benchmarks.md#block-completion-and-worker-wakeup)
   measured microsecond worker handoff on two x86 boots. Smaller iovecs over
-  one private range changed guest BIO size while preserving one READV.
-  The scalar performance gate remains open pending independent confirmation.
+  one private range changed guest BIO size while preserving one READV. The
+  implementation retains one iovec after the partitioned layout missed p99.
+  An [independent production run](https://github.com/OrbitInfra/OrbiTE/actions/runs/46426718725)
+  preserved the CPU and RSS gains, including 33.98 MiB less than full reuse on
+  Rust 1.85 and 35.68 MiB on stable. Both compilers missed p99 and stable missed
+  TENT throughput. The scalar performance gate remains open.
   The [external-vector controls](qualification.md#local-file-segments) cover
   a separate consumer shape with independent registrations and a readable tail.
 

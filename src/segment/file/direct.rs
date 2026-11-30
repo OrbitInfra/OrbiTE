@@ -9,12 +9,6 @@ pub(super) struct DirectFile {
     offset_alignment: u64,
 }
 
-#[cfg(feature = "io-uring")]
-pub(crate) struct IoAlignment {
-    pub(crate) memory: usize,
-    pub(crate) segment: u64,
-}
-
 impl DirectFile {
     #[cfg(feature = "io-uring")]
     fn host_range(&self, offset: u64, length: usize) -> Option<(&Arc<File>, usize)> {
@@ -156,45 +150,26 @@ impl FileLease {
         offset: u64,
         length: usize,
         address: usize,
-    ) -> Result<(Arc<File>, IoAlignment)> {
+    ) -> Result<(Arc<File>, usize)> {
         let (file, alignment) = self.io_file(offset, length)?;
-        if address % alignment.memory == 0 {
+        if address % alignment == 0 {
             Ok((file, alignment))
         } else {
-            Ok((
-                Arc::clone(&self.file),
-                IoAlignment {
-                    memory: 1,
-                    segment: 1,
-                },
-            ))
+            Ok((Arc::clone(&self.file), 1))
         }
     }
 
     /// Select before building SQEs. A direct-capable file can still require a
-    /// buffered request for its offset or length. Return the required address and
-    /// segment-length alignments for the selected descriptor.
+    /// buffered request for its offset or length.
     #[cfg(feature = "io-uring")]
-    pub(crate) fn io_file(&self, offset: u64, length: usize) -> Result<(Arc<File>, IoAlignment)> {
+    pub(crate) fn io_file(&self, offset: u64, length: usize) -> Result<(Arc<File>, usize)> {
         let entry = &self.permit.0;
         let mut state = entry.lock()?;
         let direct = state.direct_file(self.file(), entry.permission)?;
         if let Some((file, alignment)) = direct.host_range(offset, length) {
-            return Ok((
-                Arc::clone(file),
-                IoAlignment {
-                    memory: alignment,
-                    segment: direct.offset_alignment,
-                },
-            ));
+            return Ok((Arc::clone(file), alignment));
         }
-        Ok((
-            Arc::clone(&self.file),
-            IoAlignment {
-                memory: 4096,
-                segment: 1,
-            },
-        ))
+        Ok((Arc::clone(&self.file), 4096))
     }
 }
 

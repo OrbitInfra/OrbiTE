@@ -276,7 +276,6 @@ impl Scratch {
 // The idle slot holds one complete scalar READ. Its CQE confirms the exact
 // prefix that may be published into the caller's destination.
 pub(super) const PRIVATE_READ_BYTES: usize = 64 << 20;
-const READ_SPAN_BYTES: usize = 64 << 10;
 pub(super) const IDLE_DISCARD_BYTES: usize = 34 << 20;
 #[cfg(test)]
 pub(super) static PUBLISHED_BY_MOVE: std::sync::atomic::AtomicUsize =
@@ -289,7 +288,6 @@ struct PrivateRead {
     // Remains the authoritative CQE source even if a recycled spare replaces
     // its mapping in the pool charge before publication.
     source: NonNull<u8>,
-    native_spans: Vec<libc::iovec>,
     charge: super::pool::Charge,
     move_pages: bool,
 }
@@ -300,7 +298,6 @@ impl PrivateRead {
         memory: DmaLease,
         file: Arc<File>,
         alignment: usize,
-        segment_alignment: u64,
     ) -> Result<(Self, DmaLease, Arc<File>)> {
         let mut charge = transport
             .pool
@@ -309,7 +306,6 @@ impl PrivateRead {
             Ok((source, move_pages)) => Ok((
                 Self {
                     source,
-                    native_spans: Self::native_spans(source, alignment, segment_alignment),
                     move_pages,
                     charge,
                 },
@@ -327,31 +323,6 @@ impl PrivateRead {
                 Err(error)
             }
         }
-    }
-
-    // Each address and each segment length must satisfy the direct fd.
-    // If this partition is unavailable, the original full-length iovec still fits.
-    fn native_spans(
-        source: NonNull<u8>,
-        alignment: usize,
-        segment_alignment: u64,
-    ) -> Vec<libc::iovec> {
-        let mut spans = Vec::new();
-        let count = PRIVATE_READ_BYTES / READ_SPAN_BYTES;
-        if READ_SPAN_BYTES % alignment == 0
-            && READ_SPAN_BYTES as u64 % segment_alignment == 0
-            && spans.try_reserve_exact(count).is_ok()
-        {
-            spans.extend(
-                (0..PRIVATE_READ_BYTES)
-                    .step_by(READ_SPAN_BYTES)
-                    .map(|offset| libc::iovec {
-                        iov_base: source.as_ptr().wrapping_add(offset).cast(),
-                        iov_len: READ_SPAN_BYTES,
-                    }),
-            );
-        }
-        spans
     }
 
     fn prepare(
@@ -563,9 +534,9 @@ impl Task {
             None => request.lease.io_file(request.offset, request.length)?,
         };
         let staging_alignment = if !host_pinned && transport.pool.enabled {
-            alignment.memory.max(4096)
+            alignment.max(4096)
         } else {
-            alignment.memory
+            alignment
         };
         // A direct READ racing truncate can zero the rest of the last block
         // even when its CQE reports a shorter prefix. Keep that write private.
@@ -574,13 +545,8 @@ impl Task {
             && transport.private_read_size() == Some(request.length)
             && request.length % staging_alignment == 0
         {
-            let (private, memory, file) = PrivateRead::new(
-                transport,
-                memory,
-                file,
-                staging_alignment,
-                alignment.segment,
-            )?;
+            let (private, memory, file) =
+                PrivateRead::new(transport, memory, file, staging_alignment)?;
             let private = Box::new(private);
             let iov = libc::iovec {
                 iov_base: private.source.as_ptr().cast(),
@@ -650,31 +616,17 @@ impl Task {
         cqe_error(operation, self.result?, self.length, self.late)
     }
 
-    pub(super) fn native_iovecs<'a>(&'a self, iov: &'a libc::iovec) -> &'a [libc::iovec] {
-        match (&self.memory, &self.bounce) {
-            (Some(HostMemory::PrivateRead { private, .. }), _)
-                if !private.native_spans.is_empty() =>
-            {
-                private.native_spans.as_slice()
-            }
-            (Some(HostMemory::Vector { iovecs, .. }), None) => iovecs,
-            _ => std::slice::from_ref(iov),
-        }
-    }
-
     pub(super) fn entry(
         &self,
         operation: TransferOp,
         iov: &libc::iovec,
         index: usize,
     ) -> squeue::Entry {
-        entry(
-            &self.file,
-            self.offset,
-            operation,
-            self.native_iovecs(iov),
-            index,
-        )
+        let iovecs = match (&self.memory, &self.bounce) {
+            (Some(HostMemory::Vector { iovecs, .. }), None) => &**iovecs,
+            _ => std::slice::from_ref(iov),
+        };
+        entry(&self.file, self.offset, operation, iovecs, index)
     }
     /// Retire private staging without publishing bytes or releasing the destination loan.
     pub(super) fn finish_staging(&mut self) -> Result<()> {
