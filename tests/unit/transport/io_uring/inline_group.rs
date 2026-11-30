@@ -1404,3 +1404,112 @@ fn protected_scalar_reuses_one_drained_ring_and_retires_failed_ring() -> Result<
     eprintln!("PROTECTED_RING setups=1,1,1,2 one_sqe_per_read=1 failed_bytes=0");
     Ok(())
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn scalar_ring_fd_pressure_does_not_cache_a_buffered_ext4_file() -> Result<()> {
+    let Some(dir) = directory("ORBITE_EXT4_DIR") else {
+        return Ok(());
+    };
+    if !kernel() {
+        return Ok(());
+    }
+    // Limit descriptors only in a child process, including when the suite runs in parallel.
+    const CHILD: &str = "ORBITE_SCALAR_READ_DIRECT_OPEN_FD_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let run = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "transport::io_uring::tests::inline::group::scalar_ring_fd_pressure_does_not_cache_a_buffered_ext4_file", "--nocapture"])
+            .env(CHILD, "1")
+            .output()?;
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        return Ok(());
+    }
+    let limit = libc::rlimit {
+        rlim_cur: 64,
+        rlim_max: 64,
+    };
+    // SAFETY: limit is initialized and this process runs only this control.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    const SIZE: usize = 64 << 20;
+    let mut filler_count = None;
+    for evict in [true, false] {
+        let (f, trace, start) = direct_fixture(&dir, &vec![0x52; SIZE], true)?;
+        trace.lock().unwrap().allow_reuse = true;
+        assert!(
+            f.run(TransferOp::Read, &[f.request(start, 0, SIZE)])?
+                .is_complete()
+        );
+        assert_eq!(
+            f.engine.file_segment_info(&f.segment)?.direct_io,
+            Some(true)
+        );
+        let second_path = f.path.with_extension("second");
+        let image = vec![0xac; PAGE];
+        fs::write(&second_path, &image)?;
+        let second = f.engine.open_file_segment(
+            &format!("file://{}", second_path.display()),
+            Permission::RemoteReadWrite,
+        )?;
+        // Pin only the ordinary fd. The first READ will probe the retained inode for O_DIRECT.
+        assert_eq!(f.engine.file_segment_info(&second)?.direct_io, None);
+        let mut held = Vec::new();
+        loop {
+            match fs::File::open("/dev/null") {
+                Ok(fd) => held.push(fd),
+                Err(e) if e.raw_os_error() == Some(libc::EMFILE) => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        assert_eq!(*filler_count.get_or_insert(held.len()), held.len());
+        if evict {
+            assert!(
+                f.engine
+                    .io_uring
+                    .as_ref()
+                    .unwrap()
+                    .idle_read
+                    .lock()
+                    .unwrap()
+                    .evict()
+            );
+        }
+        let requests = [f.request(start, 0, PAGE)];
+        let report = f
+            .engine
+            .submit_and_wait(TransferOp::Read, &second, &requests, TIMEOUT)?;
+        assert_eq!(
+            (report.completed_requests, report.transferred_bytes),
+            (0, 0)
+        );
+        assert!(report.locally_drained);
+        assert!(matches!(report.failure.map(|failure| failure.error),
+            Some(Error::Io(e)) if e.raw_os_error() == Some(libc::EMFILE)));
+        // Eviction leaves one fd for O_DIRECT, but none for the next ring.
+        // Keeping the idle fd exhausts the table at the earlier O_DIRECT open.
+        assert_eq!(
+            f.engine.file_segment_info(&second)?.direct_io,
+            evict.then_some(true)
+        );
+        drop(held);
+        assert!(
+            f.engine
+                .submit_and_wait(TransferOp::Read, &second, &requests, TIMEOUT)?
+                .is_complete()
+        );
+        assert_eq!(f.engine.file_segment_info(&second)?.direct_io, Some(true));
+        let mut bytes = vec![0; PAGE];
+        f.memory.read(start, &mut bytes)?;
+        assert_eq!(bytes, image);
+        f.engine.close_file_segment(&second, TIMEOUT)?;
+        f.engine.close(TIMEOUT)?;
+        fs::remove_file(second_path)?;
+    }
+    Ok(())
+}
