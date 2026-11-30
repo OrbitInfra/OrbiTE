@@ -334,29 +334,13 @@ fn a_scalar_read_larger_than_the_cache_slot_uses_its_full_sized_bounce() -> Resu
     let (f, trace, start) = direct_fixture(&dir, &image, true)?;
     // The current public cap is 64 MiB. Give the backend a valid larger fd
     // and memory loan directly to exercise its independent scratch-size check.
-    let op = TransferOp::Read;
-    let (lease, offset) = f.engine.files.admit(&f.segment, op, 0, size)?;
-    let request = FileRequest {
-        parts: crate::segment::file::FileParts::One(crate::segment::file::FilePart {
-            local: Some(f.memory.clone()),
-            local_offset: start,
-            length: size,
-            #[cfg(feature = "gds")]
-            buffer: None,
-        }),
-        selection: crate::runtime::transport_selector::SelectionResult::plain(Transport::IoUring),
-        lease,
-        offset,
-        length: size,
-    };
-    let io = f.engine.io_uring.as_ref().unwrap();
-    let submitted = io
-        .start_host(op, &[request], 1, Instant::now() + TIMEOUT, false, None)
-        .map_err(|failure| failure.error)?;
-    let report = submitted.finish(op, None);
-    assert!(report.is_complete() && report.locally_drained);
-    assert_eq!(report.transferred_bytes, size);
-    assert_eq!(io.stats().idle_read_bytes, 0);
+    let spans = f.scalar_readv_geometry(start, size)?;
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].1, size);
+    assert_eq!(
+        f.engine.io_uring.as_ref().unwrap().stats().idle_read_bytes,
+        0
+    );
     assert_eq!(trace.lock().unwrap().pushes, [1]);
     let mut actual = vec![0; f.memory.len()];
     f.memory.read(0, &mut actual)?;

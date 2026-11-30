@@ -137,6 +137,58 @@ impl Fixture {
             path,
         })
     }
+    pub(crate) fn scalar_readv_geometry(
+        &self,
+        local_offset: usize,
+        length: usize,
+    ) -> Result<Vec<(usize, usize)>> {
+        use crate::segment::file::{FilePart, FileParts};
+        let op = TransferOp::Read;
+        let (lease, offset) = self.engine.files.admit(&self.segment, op, 0, length)?;
+        let request = FileRequest {
+            parts: FileParts::One(FilePart {
+                local: Some(self.memory.clone()),
+                local_offset,
+                length,
+                #[cfg(feature = "gds")]
+                buffer: None,
+            }),
+            selection: crate::runtime::transport_selector::SelectionResult::plain(
+                Transport::IoUring,
+            ),
+            lease,
+            offset,
+            length,
+        };
+        let submitted = self
+            .engine
+            .io_uring
+            .as_ref()
+            .unwrap()
+            .start_host(op, &[request], 1, Instant::now() + TIMEOUT, false, None)
+            .map_err(|failure| failure.error)?;
+        // Snapshot the actual READV descriptors while the submitted owner retains
+        // both the scalar iovec and its private scratch. Then drain this same SQE.
+        let spans = submitted
+            .live
+            .tasks
+            .first()
+            .map(|task| {
+                task.native_iovecs(&submitted.live.iovecs[0])
+                    .iter()
+                    .map(|v| (v.iov_base as usize, v.iov_len))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let report = submitted.finish(op, None);
+        assert!(report.is_complete() && report.locally_drained);
+        assert_eq!(
+            (report.completed_requests, report.transferred_bytes),
+            (1, length)
+        );
+        Ok(spans)
+    }
+
     #[cfg(feature = "cuda")]
     pub(crate) fn deny_bounce(&mut self) {
         Arc::get_mut(&mut self.engine)
