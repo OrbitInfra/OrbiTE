@@ -688,6 +688,34 @@ throughput and p99. Peak RSS was within 110% of both references. It fell by
 31.93 and 31.97 MiB against full reuse, respectively. These short trials did
 not advance to the 100-sample comparison. [Native page residency, matched screen and raw samples](https://github.com/OrbitInfra/OrbiTE/actions/runs/46176610998)
 
+#### Block completion and worker wakeup
+
+The 64 MiB scalar READ at `df5dcb9` used one native READV. Both x86 boots
+reproduced the public p99 regression against frozen TENT. The table shows
+medians of three untraced process p99s (100 timed reads per process).
+
+| Guest ext4 device | Compiler | Fixed OrbiTE (ms) | Frozen TENT (ms) | Protected READ (ms) |
+|---|---|---:|---:|---:|
+| NVMe-backed dm snapshot | Rust 1.85 | 11.113 | 10.987 | 13.574 |
+| NVMe-backed dm snapshot | Stable | 12.118 | 11.146 | 12.100 |
+| Virtual SCSI disk | Rust 1.85 | 41.641 | 39.228 | 43.490 |
+| Virtual SCSI disk | Stable | 44.329 | 36.154 | 45.520 |
+
+Separate processes traced the public request, guest block sectors, native CQE
+and worker TID on the same monotonic clock. On the virtual SCSI disk, the three
+Rust 1.85 candidate p99 samples spent 44.822, 45.795 and 30.945 ms between the
+first guest request issue and the last guest block completion. Last block to
+worker wakeup took 16–47 µs, wakeup to running took 4–9 µs, running to kernel
+CQE took 4 µs and CQE to userspace observation took 3–4 µs. On this path the
+worker posted the CQE after waking. The block interval includes overlapping
+requests and measures guest elapsed time. [Virtual SCSI receipts](https://github.com/OrbitInfra/OrbiTE/actions/runs/46413780764)
+
+On the NVMe-backed snapshot, each READ traversed 16,384 remapped 4 KiB ranges.
+In all three Rust 1.85 candidate p99 samples the last guest block completion
+preceded the kernel CQE by less than 25 µs. Recording every remap perturbed
+the timings enough to reverse the fixed/candidate p99 ordering in two of
+three trials. Use the untraced runs for acceptance. [Snapshot receipts](https://github.com/OrbitInfra/OrbiTE/actions/runs/46413810259)
+
 #### Consumer file vectors
 
 An x86-64 ext4 comparison on `ad18ae1` used the public
