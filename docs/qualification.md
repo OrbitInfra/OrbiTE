@@ -818,6 +818,13 @@ when the ring was created in a warmup. For the 64 MiB scalar experiment,
 the [paired ext4 controls](benchmarks.md#preparing-reclaimed-pages) check
 the destination and guards after truncation and late errors, and measure
 the four performance limits separately against fixed OrbiTE and frozen TENT.
+In two paired x86 runs, the warmed scalar path reused the drained ring and
+moved 34 MiB on each of five public overwrites per toolchain and host.
+With three fresh processes of 100 measured reads, Rust 1.85 missed the
+throughput and p99 limits on one host. Stable passed on both. An independent
+Linux ext4 control exhausts the process's descriptor limit before a second
+file's first direct open, then checks that releasing the descriptors allows a
+byte-checked direct READ on the same open segment.
 A separate [x86 mapping-retirement control](https://github.com/OrbitInfra/OrbiTE/actions/runs/46085081065)
 ran the same production sources as the four single-submission trials.
 Both Rust toolchains passed all 31 cases. A full 64 MiB CQE exchanged pages

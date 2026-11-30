@@ -191,8 +191,17 @@ bounded by `max_inflight_bytes`. A group that cannot reserve its buffers
 fails before submission. A lost completion retains the corresponding buffer
 and destination loan.
 
+With pageable staging, a successful 64 MiB CPU READ can leave a charged
+private slot for the next read. In CPU-only builds, a write covering the
+previous read range in the same dedicated local registration can repopulate 34 MiB of the slot from the superseded target
+pages. If no READ follows, those pages may stay resident until eviction or
+engine close. An overlapping source or a write that covers only part of the previous
+read range takes the ordinary write path.
+
 OrbiTE reopens the retained inode with the segment's access rights.
 `file_segment_info().direct_io` records whether a direct fd was obtained.
+If the first direct open hits the process or system descriptor limit, the
+operation returns the I/O error. A later request retries the probe.
 TENT repairs an unaligned address with a 4 KiB bounce but passes the offset
 and length through. OrbiTE uses the buffered fd for requests that violate
 the filesystem's DIO alignment. It reads `STATX_DIOALIGN` where available

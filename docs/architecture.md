@@ -397,8 +397,15 @@ scratch and advise transparent huge pages on complete units. If the larger
 alignment exhausts resources, preflight retries with the descriptor's
 required alignment. Both attempts share one outstanding byte charge.
 In the [scalar READ experiment](benchmarks.md#preparing-reclaimed-pages),
-one logical READ issues one or two native reads into the same private
-allocation. Publication waits for every submitted extent to drain. A short
+the 64 MiB path submits a single contiguous private range and waits for its CQE.
+A drained ring can serve the next such read. A full CQE lets the engine move
+confirmed private pages into eligible, exclusively held CPU memory. After
+drain, the engine can retain one budgeted mapping and discard 34 MiB of its
+resident pages. A later full overwrite of the same registration can move old
+destination pages into those holes before copying the caller's new bytes.
+The overwrite holds the backing's access lock and requires independent input.
+An uncertain move fences both owners. Ordinary copies handle ineligible
+registrations and kernels without page-move support. A short
 read publishes only the contiguous confirmed prefix, and a negative result
 preserves the entire destination. The
 [single-read controls](benchmarks.md#cpu-budget-for-a-single-native-read)

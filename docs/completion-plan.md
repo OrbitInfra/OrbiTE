@@ -238,8 +238,13 @@ Done:
   reclaiming 32 MiB left 1.30 ms (stable) and 1.34 ms (Rust 1.85) of CPU
   excess per read. The two-iovec and distributed 36 MiB alternatives also
   missed the CPU limit. Limiting huge-page advice to the payload eliminated
-  2 MiB of transient alignment padding on x86. The 64 MiB workload still
-  missed its CPU and latency limits on both compilers.
+  2 MiB of transient alignment padding on x86. Reusing 34 MiB of superseded
+  CPU destination pages met the CPU and peak RSS limits on both compilers.
+  In the [paired 3 × 100 runs](https://github.com/OrbitInfra/OrbiTE/actions/runs/46333204015),
+  stable met all four limits. Rust 1.85 reached 2.976 GiB/s against a
+  3.110 GiB/s minimum and 30.686 ms p99 against a 30.072 ms maximum.
+  Both compilers passed on the [second host](https://github.com/OrbitInfra/OrbiTE/actions/runs/46333204104).
+  The scalar performance gate remains open.
   The [external-vector controls](qualification.md#local-file-segments) cover
   a separate consumer shape with independent registrations and a readable tail.
 

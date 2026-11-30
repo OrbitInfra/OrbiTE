@@ -88,12 +88,13 @@ attributes peak process RSS to the public caller and TCP reply buffers.
 The [64 MiB file READ profile](benchmarks.md#peak-memory-for-a-64-mib-file-read)
 separates the io_uring completion from the caller's file and registration checks.
 For [large direct READs](benchmarks.md#large-direct-reads), the completion
-owner copies only the CQE-confirmed prefix from private storage. A negative
+owner publishes only the CQE-confirmed prefix from private storage. A negative
 CQE publishes no bytes for that request. The [external-vector controls](qualification.md#local-file-segments)
 exercise this rule across independent registrations, including unregistration
 while a real completion is held. For explicit padding, a direct host READ
 advances over the gap in its private buffer. The public 64 MiB direct READ
-still misses its performance limits. The [single- and two-extent measurements](benchmarks.md#preparing-reclaimed-pages)
+meets its CPU and RSS limits with resident-page reuse on two x86 hosts.
+Rust 1.85 missed the throughput and p99 limits on one host. The [single- and two-extent measurements](benchmarks.md#preparing-reclaimed-pages)
 report the submission and publication costs. The
 [single-read CPU budget](benchmarks.md#cpu-budget-for-a-single-native-read)
 compares resident and reclaimed scratch pages.
