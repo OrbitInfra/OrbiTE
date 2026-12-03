@@ -39,15 +39,22 @@ cross-node reuse. [OrbitKV architecture](https://github.com/OrbitInfra/OrbitKV/b
 
 ## Quick Start
 
-Install beta.1 on Linux (Rust 1.85+, or CPython 3.10–3.14):
+Install the published beta on Linux with Rust 1.85+ or CPython 3.10–3.14.
+
+<!-- installed-quickstart-start -->
 
 ```sh
 cargo install orbite --version 0.1.0-beta.1 --locked --features io-uring --example orbite-quickstart
 orbite-quickstart
+```
+
+```sh
 # Or Python, in a virtual environment:
 python -m pip install orbite==0.1.0b1
 python -I -m orbite.quickstart
 ```
+
+<!-- installed-quickstart-end -->
 
 Both programs verify two-process TCP READ/WRITE and DRAM↔file io_uring bytes
 and guards, without a GPU. Linux must permit io_uring; an unavailable kernel
@@ -55,7 +62,7 @@ is an error. [Source and prerequisites](docs/getting-started.md#installed-quicks
 
 ## Status
 
-[Beta.1 preparation](docs/releases.md): CPU paths qualified on Linux CI. Wheels include GPU/RDMA/GDS paths, unqualified on hardware; those paths need the host’s NVIDIA driver, rdma-core and cuFile ([limits](docs/qualification.md)).
+[Beta.1 was published November 12, 2026.](docs/releases.md) Current development includes the OrbitRDMA 0.3.0 provider. Linux CI covers the CPU paths above. Current GPU, RDMA and GDS profiles await hardware qualification. [Qualification records](docs/qualification.md)
 APIs may break between betas; the 0.1.x API and wire freeze begins at 0.1.0.
 
 ## License

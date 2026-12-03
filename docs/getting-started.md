@@ -1,17 +1,18 @@
 # Quick Start
 
-The installed beta quickstart below needs no GPU. Until maintainer publication,
-use the reviewed CI artifacts or build from source. The older published
-alpha.1 does not provide this current API.
+The published beta verifies two-process TCP and local file transfers on a Linux
+CPU host. Choose the Rust example or the Python module.
 
 ## Installed quickstart
 
-After maintainer publication, use the README's [Quick Start](https://github.com/OrbitInfra/OrbiTE#quick-start)
-commands on Linux. No GPU or CUDA/RDMA SDK is required to run the wheel or the
-Rust example with only `io-uring`. The Rust installer needs Rust 1.85+, a C
-linker and standard build tools; Python needs CPython 3.10–3.14 on x86_64 or
-aarch64. Use a Python virtual environment. A kernel/security policy that blocks
-io_uring is an error, not a skipped file demonstration.
+The Rust example requires Rust 1.85+, a C linker and standard build tools.
+The Python wheel supports CPython 3.10–3.14 on x86_64 and aarch64. Use a
+Python virtual environment. Both examples require a kernel that permits io_uring.
+
+:::{include} ../README.md
+:start-after: <!-- installed-quickstart-start -->
+:end-before: <!-- installed-quickstart-end -->
+:::
 
 The exact programs are [Rust example](https://github.com/OrbitInfra/OrbiTE/blob/main/examples/orbite-quickstart.rs) and
 [Python example](https://github.com/OrbitInfra/OrbiTE/blob/main/python/orbite/quickstart.py). They start a child source process, exchange
@@ -28,10 +29,8 @@ TCP: two-process READ/WRITE and guards verified
 io_uring: DRAM/file READ/WRITE and guards verified
 ```
 
-Release CI installs the Rust example from the `.crate` archive and runs Python
-with `-I -m orbite.quickstart` from installed wheels and the rebuilt sdist.
-It never substitutes a source-tree import. Before publication, download the
-review artifacts using the [release procedure](releases.md#maintainer-publication-procedure).
+Release CI installs the Rust example from the `.crate` archive and runs the
+Python module from installed wheels and a rebuilt source distribution.
 
 ## Build from source
 
