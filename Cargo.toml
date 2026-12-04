@@ -15,7 +15,6 @@ authors = ["OrbitInfra", "feichai0017 <songguocheng348@gmail.com>"]
 description = "OrbiTE is a High Performance Transfer Engine for LLM Inference."
 license = "Apache-2.0"
 repository = "https://github.com/OrbitInfra/OrbiTE"
-homepage = "https://github.com/OrbitInfra/OrbiTE"
 documentation = "https://orbitinfra.github.io/OrbiTE/"
 readme = "README.md"
 keywords = ["rdma", "transfer", "distributed", "ai", "memory"]

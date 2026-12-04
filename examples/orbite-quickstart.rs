@@ -89,10 +89,12 @@ fn run() -> Result<()> {
             .ok_or("missing child input")?
             .write_all(b"done\n")?;
         check(child.wait()?.success(), "source verification failed")?;
+        println!("TCP: two-process READ/WRITE and guards verified");
+        file_roundtrip(&engine, &memory)?;
         engine.unregister_memory(&memory)?;
         engine.close(WAIT)?;
-        println!("TCP: two-process READ/WRITE and guards verified");
-        file_roundtrip()
+        println!("io_uring: DRAM/file READ/WRITE and guards verified");
+        Ok(())
     })();
     // A failed requester must not strand its demonstration child.
     if result.is_err() {
@@ -103,23 +105,16 @@ fn run() -> Result<()> {
 }
 
 #[cfg(all(target_os = "linux", feature = "io-uring"))]
-fn file_roundtrip() -> Result<()> {
-    let engine = TransferEngine::new(EngineConfig::default())?;
+fn file_roundtrip(engine: &TransferEngine, memory: &orbite::RegisteredMemory) -> Result<()> {
     let path = std::env::temp_dir().join(format!("orbite-quickstart-{}", engine.source_epoch()));
+    let mut file = std::fs::File::create_new(&path)?;
     let result = (|| -> Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)?;
         file.write_all(b"LL------RR")?;
         let segment = engine.open_file_segment(
             &format!("file://{}", path.display()),
             Permission::RemoteReadWrite,
         )?;
-        let memory = engine.register_memory(
-            b"xxstoragyy".to_vec().into_boxed_slice(),
-            Permission::LocalOnly,
-        )?;
+        memory.write(2, b"storag")?;
         let request = TransferRequest::new(Transport::IoUring, memory.base_address() + 2, 2, 6);
         check(
             engine
@@ -147,9 +142,6 @@ fn file_roundtrip() -> Result<()> {
         memory.read(0, &mut bytes)?;
         check(&bytes == b"xxstoragyy", "file READ or guard mismatch")?;
         engine.close_file_segment(&segment, WAIT)?;
-        engine.unregister_memory(&memory)?;
-        engine.close(WAIT)?;
-        println!("io_uring: DRAM/file READ/WRITE and guards verified");
         Ok(())
     })();
     let cleanup = std::fs::remove_file(&path);
@@ -159,7 +151,7 @@ fn file_roundtrip() -> Result<()> {
 }
 
 #[cfg(not(all(target_os = "linux", feature = "io-uring")))]
-fn file_roundtrip() -> Result<()> {
+fn file_roundtrip(_engine: &TransferEngine, _memory: &orbite::RegisteredMemory) -> Result<()> {
     Err("the file quickstart requires Linux and --features io-uring".into())
 }
 

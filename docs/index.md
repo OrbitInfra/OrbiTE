@@ -33,28 +33,15 @@ boundaries, implemented in Rust with no Mooncake C++ dependency.
 :class: dark-light
 :::
 
-## Updates
-
-- **Nov 3, 2026**: Local file segments support DRAM transfers through io_uring,
-  CUDA staging through pinned DRAM, and GDS through cuFile. The DRAM path is
-  qualified on ext4 and tmpfs in CI. [Local storage](storage.md)
-- **Nov 3, 2026**: Ordered transport policies pick NVLink, RDMA or TCP
-  per request.
-- **Nov 2, 2026**: FIFO/EDF admission windows, compiled QoS contracts and
-  receiver credit windows.
-- **Nov 1, 2026**: Bandwidth-aware multirail selection from CUDA/NUMA topology
-  and configured NIC preference tiers; CUDA 13 native batch copies for NVLink groups.
-- **Oct 28, 2026**: Bounded GPUDirect RDMA, CUDA IPC and remote CUDA staging
-  profiles pass installed H20/RoCE tests.
-- **Oct 27, 2026**: The bounded host RDMA RoCE profile is independently accepted.
-
+(updates)=
 ## Status
 
-[0.1.0-beta.1](releases.md) was published on November 12, 2026; current `main`
-also includes unreleased documentation updates. Current hardware profiles remain unqualified.
-[Capabilities](capabilities.md) lists each path and its limits,
-[qualification](qualification.md) records the evidence, and the
-[completion plan](completion-plan.md) is the work queue.
+[Release notes](releases.md) cover the published beta and subsequent work on
+`main`, including OrbitRDMA 0.3.0. Linux CI exercises CPU transfers over TCP,
+HP-TCP, SHM and io_uring. Current GPU, RDMA and GDS profiles await hardware
+qualification. The [capability matrix](capabilities.md) lists each path and its
+limits. The [qualification records](qualification.md) identify the revisions
+used for earlier H20 and RoCE tests.
 
 ## Documentation
 

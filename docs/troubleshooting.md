@@ -8,10 +8,9 @@ are separate checks.
 
 The published beta.1 supersedes the early-development alpha.1 API. Use the
 pinned versions in the [installed quickstart](getting-started.md#installed-quickstart).
-These docs track current `main`; [release notes](releases.md) distinguish its
-unreleased documentation/build updates from the published artifact. To inspect
-those updates, use source or the reviewed CI artifacts described in the
-[release procedure](releases.md#review-and-dry-run).
+These docs track current `main`. The [release notes](releases.md) identify
+changes since beta.1. To try those changes, use source or the reviewed CI
+artifacts described in the [release procedure](releases.md#review-and-dry-run).
 
 ## RDMA bindings fail to compile
 
