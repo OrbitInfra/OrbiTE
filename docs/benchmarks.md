@@ -194,8 +194,9 @@ followed by frozen TENT from the candidate sweep in parentheses.
 Both toolchains met all four TENT targets for the gapped WRITE. In the same paired run, five
 other workloads crossed a common self-baseline guard. Ext4 WRITE goodput crossed for a
 single 4 KiB block and eight gapped 4 KiB blocks. The single 4 KiB tmpfs READ and WRITE and
-the SHM contiguous 8 × 4 KiB READ crossed the p99 guard. These signals stay open for
-follow-up. The [singleton tmpfs retest](#singleton-tmpfs-tail-latency) revisits the two tmpfs rows.
+the SHM contiguous 8 × 4 KiB READ crossed the p99 guard. The [singleton tmpfs
+retest](#singleton-tmpfs-tail-latency) and [SHM retest](#eight-contiguous-shm-reads)
+revisit the READ tail measurements and the singleton tmpfs WRITE.
 
 Independent Linux aarch64 tracing counted one batch-worker start per target batch before the
 change and zero after, with one ring setup in both cases. The target kept all eight physical
@@ -318,7 +319,28 @@ For example, stable WRITE in run 1 gave 1.413 with the baseline first and
 Taking only the first 100 samples changed run 1 stable READ from 1.019 to
 1.274 and run 2 stable WRITE from 1.015 to 1.170. These measurements support
 retaining the current single-request submission path. The ext4 WRITE goodput
-and SHM READ p99 cases from the full sweep remain open.
+cases from the full sweep remain open.
+
+### Eight contiguous SHM READs
+
+The Rust caller read eight adjacent 4 KiB blocks per batch through same-host
+shared memory. Two independent x86-64 Linux runners each tested Rust 1.100.0
+(stable) and 1.85.0 using the same byte-checked caller. For this SHM workload
+the baseline was OrbiTE `12d1e83` and the candidate was `e4a12a2`.
+[Build records and samples](https://github.com/OrbitInfra/OrbiTE/actions/runs/45631673459)
+
+In three fresh processes per revision with 100 batches each, stable on the
+first host exceeded the p99 limit (+5%) and the CPU time per byte limit (+10%).
+Median process p99 rose from 107.06 to 121.08 µs and CPU time from 2.498 to
+2.835 ns/byte. The other three host/compiler combinations met all four limits.
+
+With 1,000 batches per process and launch order balanced across 12 pairs per
+host and compiler, the median candidate/baseline ratio met all four limits in
+each combination. For p99, these paired medians ranged from 0.989 to 1.045.
+Individual p99 ratios exceeded 1.05 in 12 of 48 candidate/baseline pairs and
+9 of 48 pairs that ran the same baseline binary twice. The short-run regression
+on the first host did not repeat across hosts and compilers.
+[Measurement driver](https://github.com/OrbitInfra/OrbiTE/blob/8eb0da69c8fdee6470fe09a2802cc143fe5daf07/benches/shm_retest.py)
 
 ## Peak memory for a 64 MiB file READ
 
