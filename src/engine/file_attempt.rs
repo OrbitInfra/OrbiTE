@@ -8,6 +8,7 @@ use std::cell::RefCell;
 #[derive(Default)]
 struct Outcome {
     posted: bool,
+    locally_drained: bool,
     bytes: usize,
     error: Option<Error>,
     effect: Option<RemoteEffect>,
@@ -84,6 +85,7 @@ impl FileAttempts<'_> {
         if let Some(v) = &self.outcomes {
             let mut list = v.borrow_mut();
             let t = &mut list[i];
+            t.locally_drained = drained;
             t.bytes = bytes;
             t.effect = Some(effect);
             if drained && effect == RemoteEffect::None && retryable_file(&error) {
@@ -216,7 +218,7 @@ impl TransferEngine {
                             t.bytes,
                             e,
                             t.effect.unwrap_or(RemoteEffect::None),
-                            false,
+                            t.locally_drained,
                         );
                     }
                 }
@@ -394,8 +396,8 @@ impl TransferEngine {
         let Some(first) = requests.first() else {
             return false;
         };
-        // Bound caller-side preparation as well as the CQ wait. Multi-request
-        // groups use this path only after the retained file proved buffered.
+        // Bound caller-side preparation as well as the CQ wait. Group admission
+        // uses only the retained file's previously observed mode and alignment.
         const MAX_REQUESTS: usize = 8;
         const MAX_BYTES: usize = 64 << 10;
         self.runtime_queue.is_none()
@@ -406,7 +408,6 @@ impl TransferEngine {
                 .map(|r| r.length)
                 .try_fold(0usize, usize::checked_add)
                 .is_some_and(|n| n <= MAX_BYTES)
-            && (requests.len() == 1 || first.lease.known_buffered())
             && first.selection.transport == Transport::IoUring
             && (self.config.max_failover_attempts == 0 || !first.selection.has_fallback())
             && requests.iter().zip(&submission.owners).all(|(r, owner)| {
@@ -421,6 +422,10 @@ impl TransferEngine {
                         m.memory_type() == crate::MemoryType::Cpu
                     })
             })
+            && (requests.len() == 1
+                || first
+                    .lease
+                    .allows_inline_group(submission.operation, requests))
     }
 
     #[cfg(feature = "io-uring")]
@@ -467,7 +472,10 @@ impl TransferEngine {
                     &requests[..count],
                     requests.len(),
                     owner.deadline,
+                    true,
+                    Some((&attempts, 0)),
                 )
+                .map_err(|f| f.error)
         };
         let mut consumed = None;
         match run() {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Small aligned groups of consecutive direct file READs can complete on the
+  caller. Direct io_uring READs now reserve private storage until the CQE
+  protects the returned prefix. Concurrent file truncation preserves the
+  remaining registered bytes for both scalar and vectored reads. [File transfers](storage.md#dram-transfers-with-io_uring)
+
 - OrbitRDMA 0.3.0 supplies shared host windows with owner-local revocation, batched CQ polling, physical send/receive credits and per-PD GPU key allocation. Cached registrations now carry the IOVA into each grant. This keeps GPU subrange checks correct when the native MR records a dma-buf file offset.
   Both peers must run the same build. Reusable host grants encode the new
   release profile in the existing binding. The requester sends a plain SEND

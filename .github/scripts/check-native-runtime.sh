@@ -23,14 +23,16 @@ python3 scripts/check-python-artifacts.py "$out/wheel"/*.whl
 python3 scripts/check-no-native-link.py "$out/wheel"/*.whl
 mkdir -p "$out/image/headers"
 cp -a /usr/include/infiniband /usr/include/rdma "$out/image/headers/"
-cp tests/fixtures/no-native-runtime/Dockerfile "$out/image/"
+cp tests/fixtures/no-native-runtime/Dockerfile .github/scripts/install-native-deps.sh \
+  /etc/ssl/certs/ca-certificates.crt "$out/image/"
 docker build -t orbite-no-native-runtime "$out/image"
 # The real-file controls need ext4 and an unrestricted io_uring syscall. This
 # changes neither installed userspace libraries nor the absence checks.
 ext="$out/ext4"
 mkdir -p "$ext"
 if test "$(findmnt -n -o FSTYPE -T "$ext")" != ext4; then
-  truncate -s 128M "$out/ext4.img"
+  # The full libtest binary can exercise several 64 MiB file images at once.
+  truncate -s 512M "$out/ext4.img"
   mkfs.ext4 -q -F "$out/ext4.img"
   sudo mount -o loop "$out/ext4.img" "$ext"
   trap 'sudo umount "$ext"' EXIT
