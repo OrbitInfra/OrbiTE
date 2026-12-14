@@ -47,22 +47,21 @@ impl HostMemory {
             .lock()
             .map_err(|_| Error::Internal("host backing lock"))?;
         for r in ranges {
-            b.check_access(r)?;
+            b.check_access_mode(r, true)?;
         }
         if let HostBacking::CudaPinned(p) = &b.bytes {
             p.check_copy_state()?;
         }
-        b.dma
-            .try_reserve(ranges.len())
-            .map_err(|_| Error::ResourceExhausted)?;
-        b.dma.extend_from_slice(ranges);
-        Ok(())
+        b.leases.insert_dma_writes(ranges)
     }
     pub(crate) fn release_local(&self, ranges: &[Range<usize>]) {
-        self.backing
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .dma
-            .retain(|r| ranges.binary_search_by_key(&r.start, |x| x.start).is_err());
+        let notify = {
+            let mut b = self.backing.lock().unwrap_or_else(|p| p.into_inner());
+            b.leases.remove_dma_writes(ranges);
+            b.lease_waiters > 0
+        };
+        if notify {
+            self.lease_idle.notify_all();
+        }
     }
 }

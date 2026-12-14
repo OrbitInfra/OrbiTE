@@ -582,3 +582,115 @@ fn host_location_is_bounded_unknown_and_survives_registration_retirement() {
         }
     );
 }
+
+#[test]
+fn host_memory_concurrent_reads_and_disjoint_writes_run_without_lock_serialization() {
+    use std::sync::{Arc, Barrier};
+
+    let size = 64 * 1024;
+    let initial: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    let host = Arc::new(HostMemory::new(initial.clone().into_boxed_slice()).unwrap());
+
+    // Overlapping reads must run concurrently without failing or deadlocking.
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let h = Arc::clone(&host);
+        let b = Arc::clone(&barrier);
+        let expected = initial.clone();
+        handles.push(std::thread::spawn(move || {
+            let mut buf = vec![0u8; size];
+            b.wait();
+            for _ in 0..16 {
+                h.read(0, &mut buf).unwrap();
+                assert_eq!(buf, expected);
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+
+    // Disjoint writes across 4 threads must succeed concurrently and preserve each slice.
+    let barrier = Arc::new(Barrier::new(4));
+    let chunk = size / 4;
+    let mut handles = Vec::new();
+    for tid in 0..4usize {
+        let h = Arc::clone(&host);
+        let b = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let pattern = vec![(tid + 1) as u8; chunk];
+            b.wait();
+            for _ in 0..16 {
+                h.write(tid * chunk, &pattern).unwrap();
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    for tid in 0..4usize {
+        let mut observed = vec![0u8; chunk];
+        host.read(tid * chunk, &mut observed).unwrap();
+        assert_eq!(observed, vec![(tid + 1) as u8; chunk]);
+    }
+
+    // Overlapping CPU writes serialize cleanly (no Error::Unavailable) and leave a valid state.
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles = Vec::new();
+    for tid in 0..4usize {
+        let h = Arc::clone(&host);
+        let b = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let pattern = vec![(0xA0 + tid) as u8; 1024];
+            b.wait();
+            for _ in 0..16 {
+                h.write(0, &pattern).unwrap();
+            }
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let mut tail = vec![0u8; 1024];
+    host.read(0, &mut tail).unwrap();
+    assert!(tail.iter().all(|&b| b == tail[0]));
+}
+
+#[cfg(native_dma_lease)]
+#[test]
+fn dma_read_leases_share_overlapping_ranges_and_exclude_writes() {
+    let registry = MemoryRegistry::new(SourceEpoch([9; 16]), 2, 64);
+    let mem = registry
+        .register(
+            vec![0x5A; 32].into_boxed_slice(),
+            Permission::RemoteReadWrite,
+        )
+        .unwrap();
+
+    // Two overlapping shared DMA read leases succeed simultaneously,
+    // and overlapping CPU read also succeeds without blocking.
+    let r1 = mem.dma_read_lease(0, 16).unwrap();
+    let r2 = mem.dma_read_lease(8, 16).unwrap();
+    let mut cpu_buf = [0u8; 16];
+    mem.read(0, &mut cpu_buf).unwrap();
+    assert_eq!(cpu_buf, [0x5A; 16]);
+
+    // Overlapping write DMA lease or overlapping CPU write must fail fast with Unavailable.
+    assert!(matches!(mem.dma_lease(8, 8), Err(Error::Unavailable(_))));
+    assert!(matches!(mem.write(4, &[1; 8]), Err(Error::Unavailable(_))));
+
+    // Disjoint write DMA lease and disjoint CPU write still succeed.
+    let w_disjoint = mem.dma_lease(24, 4).unwrap();
+    mem.write(28, &[0xCC; 4]).unwrap();
+
+    drop(r1);
+    // r2 still covers 8..24, so 8..16 write must still fail, while 0..8 now succeeds!
+    assert!(matches!(mem.write(8, &[2; 8]), Err(Error::Unavailable(_))));
+    mem.write(0, &[0x11; 8]).unwrap();
+
+    drop(r2);
+    drop(w_disjoint);
+    // After all leases drop, full-range exclusive DMA lease succeeds.
+    let _full = mem.dma_lease(0, 32).unwrap();
+}

@@ -14,7 +14,9 @@ use std::time::Instant;
 
 use crate::{Error, RemoteRegion, Result, SourceEpoch};
 
+mod leases;
 mod location;
+use leases::{Conflict, LeaseKind, RangeLeases};
 pub use location::{MemoryLocation, MemoryType, RangeLocation};
 
 /// Source-enforced remote access for a registration. Local access still follows its loans.
@@ -71,6 +73,7 @@ pub struct HostMemory {
     length: usize,
     location: MemoryLocation,
     backing: Mutex<HostAccess>,
+    lease_idle: std::sync::Condvar,
     #[cfg(feature = "cuda")]
     cuda_pinned: bool,
     #[cfg(feature = "cuda")]
@@ -85,8 +88,8 @@ struct HostAccess {
     cuda_inflight: bool,
     #[cfg(feature = "cuda")]
     fabric_pin: std::sync::Weak<crate::cuda::fabric::HostPin>,
-    #[cfg(native_dma)]
-    dma: Vec<Range<usize>>,
+    leases: RangeLeases,
+    lease_waiters: usize,
 }
 
 #[cfg(feature = "cuda")]
@@ -123,8 +126,14 @@ impl CudaHostAccess<'_> {
 }
 
 impl HostAccess {
+    #[cfg(any(target_os = "linux", feature = "cuda"))]
     fn prepare_access(&self, range: &Range<usize>) -> Result<()> {
-        self.check_access(range)?;
+        self.prepare_access_mode(range, true)
+    }
+
+    #[cfg(any(target_os = "linux", native_dma_lease, feature = "cuda"))]
+    fn prepare_access_mode(&self, range: &Range<usize>, write: bool) -> Result<()> {
+        self.check_access_mode(range, write)?;
         #[cfg(feature = "cuda")]
         if let HostBacking::CudaPinned(allocation) = &self.bytes {
             allocation.prepare_access()?;
@@ -132,7 +141,18 @@ impl HostAccess {
         Ok(())
     }
 
-    fn check_access(&self, range: &Range<usize>) -> Result<()> {
+    #[cfg(any(target_os = "linux", native_dma_lease, feature = "cuda"))]
+    fn check_access_mode(&self, range: &Range<usize>, write: bool) -> Result<()> {
+        self.check_cuda_state()?;
+        match self.leases.conflict(range, write) {
+            Conflict::None => Ok(()),
+            Conflict::Dma | Conflict::Cpu => Err(Error::Unavailable(
+                "host range has an active native I/O loan",
+            )),
+        }
+    }
+
+    fn check_cuda_state(&self) -> Result<()> {
         #[cfg(feature = "cuda")]
         {
             if self.cuda_uncertain {
@@ -145,18 +165,6 @@ impl HostAccess {
                 return Err(Error::Unavailable("host allocation is owned by CUDA IPC"));
             }
         }
-        #[cfg(native_dma)]
-        if self
-            .dma
-            .iter()
-            .any(|loan| range.start < loan.end && loan.start < range.end)
-        {
-            return Err(Error::Unavailable(
-                "host range has an active native I/O loan",
-            ));
-        }
-        #[cfg(not(native_dma))]
-        let _ = range;
         Ok(())
     }
 }
@@ -317,6 +325,7 @@ impl HostMemory {
             address: allocation.address.as_ptr() as usize as u64,
             length: allocation.length,
             location: MemoryLocation::Cpu(allocation.numa_node),
+            lease_idle: std::sync::Condvar::new(),
             cuda_pinned: true,
             #[cfg(feature = "cuda")]
             ipc_idle: std::sync::Condvar::new(),
@@ -327,8 +336,8 @@ impl HostMemory {
                 cuda_inflight: false,
                 #[cfg(feature = "cuda")]
                 fabric_pin: Default::default(),
-                #[cfg(native_dma)]
-                dma: Vec::new(),
+                leases: RangeLeases::default(),
+                lease_waiters: 0,
             }),
         }
     }
@@ -474,6 +483,7 @@ impl HostMemory {
             address: local.address().as_ptr() as usize as u64,
             length: local.size(),
             location: MemoryLocation::Cpu(None),
+            lease_idle: std::sync::Condvar::new(),
             #[cfg(feature = "cuda")]
             cuda_pinned: false,
             #[cfg(feature = "cuda")]
@@ -486,8 +496,8 @@ impl HostMemory {
                 cuda_inflight: false,
                 #[cfg(feature = "cuda")]
                 fabric_pin: Default::default(),
-                #[cfg(native_dma)]
-                dma: Vec::new(),
+                leases: RangeLeases::default(),
+                lease_waiters: 0,
             }),
         }
     }
@@ -568,6 +578,7 @@ impl HostMemory {
             address: bytes.address().as_ptr() as usize as u64,
             length,
             location: MemoryLocation::Cpu(node),
+            lease_idle: std::sync::Condvar::new(),
             #[cfg(feature = "cuda")]
             cuda_pinned: false,
             #[cfg(feature = "cuda")]
@@ -580,8 +591,8 @@ impl HostMemory {
                 cuda_inflight: false,
                 #[cfg(feature = "cuda")]
                 fabric_pin: Default::default(),
-                #[cfg(native_dma)]
-                dma: Vec::new(),
+                leases: RangeLeases::default(),
+                lease_waiters: 0,
             }),
         }
     }
@@ -618,6 +629,7 @@ impl HostMemory {
             address: address.as_ptr() as usize as u64,
             length,
             location: MemoryLocation::Cpu(None),
+            lease_idle: std::sync::Condvar::new(),
             #[cfg(feature = "cuda")]
             cuda_pinned: false,
             #[cfg(feature = "cuda")]
@@ -635,8 +647,8 @@ impl HostMemory {
                 cuda_inflight: false,
                 #[cfg(feature = "cuda")]
                 fabric_pin: Default::default(),
-                #[cfg(native_dma)]
-                dma: Vec::new(),
+                leases: RangeLeases::default(),
+                lease_waiters: 0,
             }),
         })
     }
@@ -655,7 +667,76 @@ impl HostMemory {
         self.length == 0
     }
 
-    /// Copy a checked range into a host slice under the backing access guard.
+    /// Acquire a short-lived CPU copy lease and release `Mutex<HostAccess>` BEFORE
+    /// running `memcpy`, allowing concurrent reads and disjoint writes in parallel.
+    fn acquire_cpu_copy(&self, range: &Range<usize>, write: bool) -> Result<CpuCopyLease<'_>> {
+        let mut backing = self
+            .backing
+            .lock()
+            .map_err(|_| Error::Internal("memory lock poisoned"))?;
+        loop {
+            backing.check_cuda_state()?;
+            match backing.leases.conflict(range, write) {
+                Conflict::None => break,
+                Conflict::Dma => {
+                    return Err(Error::Unavailable(
+                        "host range has an active native I/O loan",
+                    ));
+                }
+                Conflict::Cpu => {
+                    backing.lease_waiters += 1;
+                    let waited = self.lease_idle.wait(backing);
+                    match waited {
+                        Ok(mut guard) => {
+                            guard.lease_waiters -= 1;
+                            backing = guard;
+                        }
+                        Err(_) => return Err(Error::Internal("memory lock poisoned")),
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "cuda")]
+        if let HostBacking::CudaPinned(allocation) = &backing.bytes {
+            allocation.prepare_access()?;
+        }
+        #[cfg(target_os = "linux")]
+        let shared = backing.bytes.shm_lock(range, write)?;
+        let id = match backing.leases.insert(range.clone(), write, LeaseKind::Cpu) {
+            Ok(id) => id,
+            Err(err) => {
+                #[cfg(target_os = "linux")]
+                let _ = crate::transport::shm::RangeLock::finish(shared);
+                return Err(err);
+            }
+        };
+        let address = backing.bytes.address();
+        drop(backing);
+        Ok(CpuCopyLease {
+            host: self,
+            id,
+            address,
+            #[cfg(target_os = "linux")]
+            shared,
+        })
+    }
+
+    fn release_lease(&self, id: u64) {
+        let notify = {
+            let mut backing = self.backing.lock().unwrap_or_else(|p| p.into_inner());
+            backing.leases.remove(id);
+            backing.lease_waiters > 0
+        };
+        if notify {
+            self.lease_idle.notify_all();
+        }
+    }
+
+    /// Copy a checked range into a host slice under a shared read range lease.
+    ///
+    /// Multiple concurrent readers copy in parallel without holding any mutex
+    /// during `memcpy`; overlapping writes serialize cleanly, and conflicting
+    /// native write DMA loans fail fast with [`Error::Unavailable`].
     ///
     /// # Errors
     /// Returns [`Error::InvalidRange`] for an empty or out-of-bounds range,
@@ -665,29 +746,24 @@ impl HostMemory {
     #[allow(unsafe_code)]
     pub fn read(&self, offset: usize, destination: &mut [u8]) -> Result<()> {
         let range = checked_range(offset, destination.len(), self.length)?;
-        let backing = self
-            .backing
-            .lock()
-            .map_err(|_| Error::Internal("memory lock poisoned"))?;
-        backing.prepare_access(&range)?;
-        #[cfg(target_os = "linux")]
-        let shared = backing.bytes.shm_lock(&range, false)?;
-        // SAFETY: the validated range has no conflicting DMA lease. The shared
-        // lock serializes CPU copies and lease acquisition. External access is
-        // coordinated by from_raw_parts' caller. No allocation-wide slice exists.
+        let lease = self.acquire_cpu_copy(&range, false)?;
+        // SAFETY: `lease` holds a shared read range lease excluding all conflicting
+        // CPU and DMA writers for the entire copy while allowing concurrent readers.
         unsafe {
             std::ptr::copy(
-                backing.bytes.address().as_ptr().add(offset),
+                lease.address.as_ptr().add(offset),
                 destination.as_mut_ptr(),
                 destination.len(),
             );
         }
-        #[cfg(target_os = "linux")]
-        crate::transport::shm::RangeLock::finish(shared)?;
-        Ok(())
+        lease.finish()
     }
 
-    /// Copy a host slice into a checked range under the backing access guard.
+    /// Copy a host slice into a checked range under an exclusive write range lease.
+    ///
+    /// Disjoint writes copy in parallel without holding any mutex during `memcpy`;
+    /// overlapping CPU copies serialize cleanly, and conflicting native DMA loans
+    /// fail fast with [`Error::Unavailable`].
     ///
     /// # Errors
     /// Returns [`Error::InvalidRange`] for an empty or out-of-bounds range,
@@ -697,25 +773,43 @@ impl HostMemory {
     #[allow(unsafe_code)]
     pub fn write(&self, offset: usize, source: &[u8]) -> Result<()> {
         let range = checked_range(offset, source.len(), self.length)?;
-        let backing = self
-            .backing
-            .lock()
-            .map_err(|_| Error::Internal("memory lock poisoned"))?;
-        backing.prepare_access(&range)?;
-        #[cfg(target_os = "linux")]
-        let shared = backing.bytes.shm_lock(&range, true)?;
-        // SAFETY: as for read; only this checked range is accessed under the
-        // shared lock. Disjoint native leases do not conflict with this copy.
+        let lease = self.acquire_cpu_copy(&range, true)?;
+        // SAFETY: `lease` holds an exclusive write range lease excluding all overlapping
+        // CPU and DMA accesses for the entire copy.
         unsafe {
             std::ptr::copy(
                 source.as_ptr(),
-                backing.bytes.address().as_ptr().add(offset),
+                lease.address.as_ptr().add(offset),
                 source.len(),
             );
         }
-        #[cfg(target_os = "linux")]
-        crate::transport::shm::RangeLock::finish(shared)?;
+        lease.finish()
+    }
+}
+
+struct CpuCopyLease<'a> {
+    host: &'a HostMemory,
+    id: u64,
+    address: NonNull<u8>,
+    #[cfg(target_os = "linux")]
+    shared: Option<crate::transport::shm::RangeLock>,
+}
+
+impl CpuCopyLease<'_> {
+    #[cfg(target_os = "linux")]
+    fn finish(mut self) -> Result<()> {
+        crate::transport::shm::RangeLock::finish(self.shared.take())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn finish(self) -> Result<()> {
         Ok(())
+    }
+}
+
+impl Drop for CpuCopyLease<'_> {
+    fn drop(&mut self) {
+        self.host.release_lease(self.id);
     }
 }
 
@@ -726,6 +820,7 @@ pub(crate) struct DmaLease {
     _registration: RegisteredMemory,
     allocation: MemoryBacking,
     range: Range<usize>,
+    host_lease_id: u64,
     address: NonNull<u8>,
 }
 
@@ -757,12 +852,7 @@ impl DmaLease {
 impl Drop for DmaLease {
     fn drop(&mut self) {
         match &self.allocation {
-            MemoryBacking::Host(memory) => memory
-                .backing
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .dma
-                .retain(|range| *range != self.range),
+            MemoryBacking::Host(memory) => memory.release_lease(self.host_lease_id),
             #[cfg(all(feature = "cuda", feature = "rdma"))]
             MemoryBacking::Cuda(memory) => memory.release_dma(&self.range),
             #[cfg(all(feature = "cuda", not(feature = "rdma")))]
@@ -916,8 +1006,21 @@ impl RegisteredMemory {
         self.memory_type() == MemoryType::Cuda
     }
 
+    /// Acquire an exclusive write DMA lease (inbound READ into local memory).
     #[cfg(native_dma_lease)]
     pub(crate) fn dma_lease(&self, offset: usize, length: usize) -> Result<DmaLease> {
+        self.dma_lease_mode(offset, length, true)
+    }
+
+    /// Acquire a shared read DMA lease (outbound WRITE/SEND reading from local memory).
+    /// Multiple concurrent read leases and CPU reads share overlapping ranges without blocking.
+    #[cfg(any(feature = "io-uring", feature = "gds", all(native_dma_lease, test)))]
+    pub(crate) fn dma_read_lease(&self, offset: usize, length: usize) -> Result<DmaLease> {
+        self.dma_lease_mode(offset, length, false)
+    }
+
+    #[cfg(native_dma_lease)]
+    fn dma_lease_mode(&self, offset: usize, length: usize, write: bool) -> Result<DmaLease> {
         checked_range(offset, length, self.len())?;
         let offset = self
             .0
@@ -930,22 +1033,26 @@ impl RegisteredMemory {
                 .ok_or(Error::InvalidRange)?;
         #[cfg(target_os = "linux")]
         let shared_access;
+        let host_lease_id;
         match &self.0.allocation {
             MemoryBacking::Host(memory) => {
                 let mut backing = memory
                     .backing
                     .lock()
                     .map_err(|_| Error::Internal("memory lock poisoned"))?;
-                backing.prepare_access(&range)?;
+                backing.prepare_access_mode(&range, write)?;
                 #[cfg(target_os = "linux")]
                 {
-                    shared_access = backing.bytes.shm_lock(&range, true)?;
+                    shared_access = backing.bytes.shm_lock(&range, write)?;
                 }
-                backing
-                    .dma
-                    .try_reserve(1)
-                    .map_err(|_| Error::ResourceExhausted)?;
-                backing.dma.push(range.clone());
+                host_lease_id = match backing.leases.insert(range.clone(), write, LeaseKind::Dma) {
+                    Ok(id) => id,
+                    Err(err) => {
+                        #[cfg(target_os = "linux")]
+                        let _ = crate::transport::shm::RangeLock::finish(shared_access);
+                        return Err(err);
+                    }
+                };
             }
             #[cfg(all(feature = "cuda", feature = "rdma"))]
             MemoryBacking::Cuda(memory) => {
@@ -954,6 +1061,7 @@ impl RegisteredMemory {
                 {
                     shared_access = None;
                 }
+                host_lease_id = 0;
             }
             #[cfg(all(feature = "cuda", not(feature = "rdma")))]
             MemoryBacking::Cuda(_) => return Err(Error::Unavailable("file I/O requires DRAM")),
@@ -964,6 +1072,7 @@ impl RegisteredMemory {
             _registration: self.clone(),
             allocation: self.0.allocation.clone(),
             range,
+            host_lease_id,
             address,
         })
     }

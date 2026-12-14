@@ -1,3 +1,4 @@
+pub(crate) mod backend;
 #[cfg(feature = "gds")]
 pub(crate) mod gds;
 pub(crate) mod hp_tcp;

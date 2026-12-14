@@ -2,8 +2,10 @@
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
-use super::{IoUringConfig, task::Bounce};
+use super::{IoUringConfig, ring::Ring, task::Bounce};
 use crate::{Error, Result};
+
+const MAX_POOLED_RINGS: usize = 16;
 
 /// File staging pool snapshot; outstanding loans remain charged until native drain.
 #[derive(Clone, Copy, Debug, Default)]
@@ -78,6 +80,7 @@ impl Slab {
 struct State {
     slab: Option<Slab>,
     free: Vec<usize>,
+    rings: Vec<Box<dyn Ring>>,
     stats: IoUringStats,
     disabled: bool,
     building: bool,
@@ -110,6 +113,27 @@ impl Pool {
     }
     pub(super) fn stats(&self) -> IoUringStats {
         self.state.lock().unwrap_or_else(|p| p.into_inner()).stats
+    }
+
+    /// Borrow a cleanly drained idle `io_uring` instance with at least `min_space` SQ slots.
+    pub(super) fn take_ring(&self, min_space: usize) -> Option<Box<dyn Ring>> {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.closed {
+            return None;
+        }
+        let pos = state
+            .rings
+            .iter_mut()
+            .position(|ring| ring.queued() == 0 && ring.space() >= min_space)?;
+        Some(state.rings.swap_remove(pos))
+    }
+
+    /// Return a cleanly drained `io_uring` instance to the bounded idle cache.
+    pub(super) fn recycle_ring(&self, ring: Box<dyn Ring>) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if !state.closed && state.rings.len() < MAX_POOLED_RINGS {
+            state.rings.push(ring);
+        }
     }
 
     pub(super) fn acquire(
@@ -216,6 +240,7 @@ impl Pool {
             return Err(e.for_report());
         }
         state.closed = true;
+        state.rings.clear();
         if state.building || state.stats.active_slots != 0 || state.stats.pageable_bytes != 0 {
             return Err(Error::Unquiesced {
                 operation: "file staging loans",

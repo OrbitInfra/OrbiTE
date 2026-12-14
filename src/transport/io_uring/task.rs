@@ -101,7 +101,13 @@ impl Task {
         transport: &super::IoUringTransport,
     ) -> Result<(Self, libc::iovec)> {
         if request.parts.vectored() {
-            let (loans, spans) = request.parts.borrow_ranges(|m, o, n| m.dma_lease(o, n))?;
+            let (loans, spans) = request.parts.borrow_ranges(|m, o, n| {
+                if operation == TransferOp::Write {
+                    m.dma_read_lease(o, n)
+                } else {
+                    m.dma_lease(o, n)
+                }
+            })?;
             let padding_bytes = request
                 .parts
                 .iter()
@@ -166,7 +172,11 @@ impl Task {
         }
         let part = &request.parts[0];
         let local = part.registered()?;
-        let memory = local.dma_lease(part.local_offset, part.length)?;
+        let memory = if operation == TransferOp::Write {
+            local.dma_read_lease(part.local_offset, part.length)?
+        } else {
+            local.dma_lease(part.local_offset, part.length)?
+        };
         // CUDA-owned host memory is directly accessible after dma_lease consumes
         // its producer event. Use buffered I/O for an unaligned view, without a copy.
         #[cfg(feature = "cuda")]

@@ -129,7 +129,10 @@ impl IoUringTransport {
             iovecs.push(iov);
         }
         let size = u32::try_from(capacity).map_err(|_| Error::ResourceExhausted)?;
-        let mut ring = (self.create)(size)?;
+        let mut ring = match self.pool.take_ring(count) {
+            Some(ring) => ring,
+            None => (self.create)(size)?,
+        };
         if ring.space() < count {
             return Err(Error::ResourceExhausted);
         }
@@ -143,6 +146,7 @@ impl IoUringTransport {
             .collect();
         remaining(deadline)?;
         let batch = LiveBatch {
+            pool: self.pool.clone(),
             ring,
             tasks,
             iovecs,
@@ -161,6 +165,7 @@ fn failure(index: usize, error: Error, effect: RemoteEffect) -> TransferFailure 
 }
 
 struct LiveBatch {
+    pool: Arc<pool::Pool>,
     ring: Box<dyn Ring>,
     tasks: Vec<Task>,
     iovecs: Vec<libc::iovec>,
@@ -415,7 +420,12 @@ impl Submitted {
             ));
         }
         if report.locally_drained {
-            drop(ManuallyDrop::into_inner(live));
+            let mut batch = ManuallyDrop::into_inner(live);
+            drop(batch.tasks);
+            drop(batch.iovecs);
+            if drain.submit_error == 0 && batch.ring.queued() == 0 {
+                batch.pool.recycle_ring(batch.ring);
+            }
         }
         // Otherwise the ring, pointed-to iovecs, exclusive loans, fds and bounce buffers
         // remain live. The shared submission owner also retains admission and file leases.
