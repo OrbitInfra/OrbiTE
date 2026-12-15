@@ -50,9 +50,8 @@ use crate::Error;
 
 pub(super) fn map_rdma_error(err: orbit_rdma::Error) -> Error {
     match err {
-        orbit_rdma::Error::Load(_) | orbit_rdma::Error::DeviceNotFound(_) => {
-            Error::Unavailable("RDMA runtime or device is unavailable")
-        }
+        orbit_rdma::Error::Load(_) => Error::Unavailable("libibverbs.so.1 is unavailable"),
+        orbit_rdma::Error::DeviceNotFound(_) => Error::Unavailable("RDMA device is unavailable"),
         orbit_rdma::Error::DeviceList(io) | orbit_rdma::Error::ControlIo(io) => Error::Io(io),
         orbit_rdma::Error::Invalid(reason) => Error::InvalidConfig(reason),
         orbit_rdma::Error::Unsupported(reason) => Error::Unavailable(reason),

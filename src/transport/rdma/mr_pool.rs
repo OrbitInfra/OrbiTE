@@ -75,7 +75,9 @@ impl MrPool {
             .try_reserve_exact(devices.len())
             .map_err(|_| Error::ResourceExhausted)?;
 
+        #[cfg_attr(not(feature = "cuda"), allow(unused_mut))]
         let mut dmabuf_count = 0u64;
+        #[cfg_attr(not(feature = "cuda"), allow(unused_mut))]
         let mut peermem_count = 0u64;
 
         for nic in devices {

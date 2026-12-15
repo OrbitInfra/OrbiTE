@@ -79,6 +79,7 @@ pub(super) struct DeviceState {
 impl DeviceState {
     pub(super) fn initialize(config: &RdmaConfig, usage: &Arc<Mutex<RdmaStats>>) -> Result<Self> {
         let (mut topology, routes) = discovery::discover(config)?;
+        topology.load_from_config(config)?;
         // Deduplicate to the highest-priority route per physical RNIC (up to 64 NICs).
         let mut selected_routes: Vec<RdmaAddress> = Vec::new();
         for route in routes {

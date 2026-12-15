@@ -65,5 +65,3 @@ pub(crate) fn discover(sys: &Path, devices: &[String]) -> Topology {
 
 #[cfg(all(test, feature = "rdma"))]
 mod affinity;
-#[cfg(all(test, feature = "rdma"))]
-pub(crate) use affinity::{CpuAffinity, allowed_cpus, worker_affinities};

@@ -30,7 +30,7 @@ use super::{
     },
     session::{CachedQp, QpKey, RemoteSlab, SessionPool, SlabKey},
     slice::plan_rdma_slices,
-    worker::{LaneHandle, OpCompletion, PostSpec},
+    worker::{BindWindowSpec, LaneHandle, OpCompletion, PostSpec},
 };
 use crate::engine::{PreparedTransfer, remaining};
 use crate::runtime::control_plane::{ControlChannel, Operation, Request};
@@ -123,6 +123,9 @@ impl RdmaTransport {
         #[cfg(feature = "cuda")] proxy: Arc<crate::runtime::proxy_manager::ProxyManager>,
     ) -> Result<Arc<Self>> {
         config.validate()?;
+        if let Err(orbit_rdma::Error::Load(_)) = orbit_rdma::inventory() {
+            return Err(Error::Unavailable("libibverbs.so.1 is unavailable"));
+        }
         Ok(Arc::new(Self {
             #[cfg(feature = "cuda")]
             _proxy: proxy,
@@ -676,15 +679,15 @@ impl RdmaTransport {
                 Operation::RdmaRead | Operation::RdmaReadSlices => RemoteAccess::Read,
                 _ => RemoteAccess::Write,
             };
-            let bind_done = lane.bind_window(
+            let bind_done = lane.bind_window(BindWindowSpec {
                 member,
-                Arc::clone(&window),
+                window: Arc::clone(&window),
                 mrs,
-                local_nic,
+                device_id: local_nic,
                 offset,
-                length,
+                len: length,
                 access,
-            )?;
+            })?;
             bind_done
                 .wait(Instant::now() + Duration::from_secs(10), None)
                 .map_err(|(e, _)| e)?;

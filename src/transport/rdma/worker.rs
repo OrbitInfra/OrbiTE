@@ -41,6 +41,7 @@ impl OpCompletion {
     }
 
     #[inline]
+    #[cfg(feature = "cuda")]
     pub(super) fn is_done(&self) -> bool {
         self.state.load(Ordering::Acquire) == STATE_DONE
     }
@@ -210,6 +211,16 @@ pub(super) struct LaneHandle {
     join: Mutex<Option<JoinHandle<()>>>,
 }
 
+pub(super) struct BindWindowSpec {
+    pub(super) member: MemberId,
+    pub(super) window: Arc<MemoryWindow>,
+    pub(super) mrs: Arc<Vec<LocalMr>>,
+    pub(super) device_id: usize,
+    pub(super) offset: usize,
+    pub(super) len: usize,
+    pub(super) access: RemoteAccess,
+}
+
 impl LaneHandle {
     pub(super) fn spawn(
         pd: ProtectionDomain,
@@ -274,26 +285,17 @@ impl LaneHandle {
             .map_err(|_| Error::Unavailable("RDMA progress worker stopped"))
     }
 
-    pub(super) fn bind_window(
-        &self,
-        member: MemberId,
-        window: Arc<MemoryWindow>,
-        mrs: Arc<Vec<LocalMr>>,
-        device_id: usize,
-        offset: usize,
-        len: usize,
-        access: RemoteAccess,
-    ) -> Result<Arc<OpCompletion>> {
+    pub(super) fn bind_window(&self, spec: BindWindowSpec) -> Result<Arc<OpCompletion>> {
         let completion = OpCompletion::new();
         self.tx
             .send(WorkerCmd::BindWindow {
-                member,
-                window,
-                mrs,
-                device_id,
-                offset,
-                len,
-                access,
+                member: spec.member,
+                window: spec.window,
+                mrs: spec.mrs,
+                device_id: spec.device_id,
+                offset: spec.offset,
+                len: spec.len,
+                access: spec.access,
                 completion: Arc::clone(&completion),
             })
             .map_err(|_| Error::Unavailable("RDMA progress worker stopped"))?;

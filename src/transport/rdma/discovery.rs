@@ -28,17 +28,6 @@ pub(super) struct RdmaAddress {
 }
 
 impl RdmaAddress {
-    pub(super) fn same_route(&self, other: &Self) -> bool {
-        self.device == other.device
-            && self.port == other.port
-            && self.active == other.active
-            && self.gid_index == other.gid_index
-            && self.gid_type == other.gid_type
-            && self.net_device == other.net_device
-            && self.net_device_index == other.net_device_index
-            && self.descriptor == other.descriptor
-    }
-
     pub(super) fn publish(&self, topology: &mut Topology) -> Result<()> {
         let nic = topology
             .nic_list

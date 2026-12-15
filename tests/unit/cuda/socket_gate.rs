@@ -14,18 +14,6 @@ pub(super) struct SocketGate {
 
 pub(super) enum Boundary {
     Pin(usize),
-    #[cfg(feature = "rdma")]
-    Native([u8; 36], usize),
-    #[cfg(feature = "rdma")]
-    Finish([u8; 36], usize, bool),
-    #[cfg(feature = "rdma")]
-    Setup {
-        reply: [u8; 36],
-        occurrence: usize,
-        payload: usize,
-        prefix: usize,
-        corrupt: Option<usize>,
-    },
 }
 
 impl SocketGate {
@@ -55,74 +43,17 @@ impl SocketGate {
                     let _ = output.shutdown(Shutdown::Write);
                 }
             });
-            #[cfg(feature = "rdma")]
-            let mut rest = Vec::new();
-            #[cfg(not(feature = "rdma"))]
-            let rest = Vec::new();
             match boundary {
                 Boundary::Pin(prefix) => {
                     let mut response = [0; 54];
                     server.read_exact(&mut response).unwrap();
                     client.write_all(&response[..prefix]).unwrap();
                 }
-                #[cfg(feature = "rdma")]
-                native => {
-                    let (needle, occurrence, frame) = match native {
-                        Boundary::Native(needle, occurrence) => (needle, occurrence, None),
-                        Boundary::Finish(needle, prefix, corrupt) => (
-                            needle,
-                            1,
-                            Some((2 * 142, prefix, corrupt.then_some(36 + 142 - 1))),
-                        ),
-                        Boundary::Setup {
-                            reply,
-                            occurrence,
-                            payload,
-                            prefix,
-                            corrupt,
-                        } => (reply, occurrence, Some((payload, prefix, corrupt))),
-                        Boundary::Pin(_) => unreachable!(),
-                    };
-                    // Match the complete Reply, including this source's epoch;
-                    // carry every unrelated native/control byte unchanged.
-                    let mut pending = Vec::new();
-                    let mut count = 0;
-                    loop {
-                        let mut byte = [0];
-                        server.read_exact(&mut byte).unwrap();
-                        pending.push(byte[0]);
-                        while !needle.starts_with(&pending) {
-                            client.write_all(&pending[..1]).unwrap();
-                            pending.remove(0);
-                        }
-                        if pending == needle {
-                            count += 1;
-                            if count == occurrence {
-                                if let Some((payload, prefix, corrupt)) = frame {
-                                    let mut frame = needle.to_vec();
-                                    frame.resize(36 + payload, 0);
-                                    server.read_exact(&mut frame[36..]).unwrap();
-                                    if let Some(index) = corrupt {
-                                        frame[index] ^= 1;
-                                    }
-                                    client.write_all(&frame[..prefix]).unwrap();
-                                    rest.extend_from_slice(&frame[prefix..]);
-                                } else {
-                                    client.write_all(&needle[..13]).unwrap();
-                                    rest.extend_from_slice(&needle[13..]);
-                                }
-                                break;
-                            }
-                            client.write_all(&pending).unwrap();
-                            pending.clear();
-                        }
-                    }
-                }
             }
             entered.send(()).unwrap();
             let forward = resumed.recv() == Ok(true);
             let _ = release_eof.send(());
-            if forward && client.write_all(&rest).is_ok() {
+            if forward {
                 let _ = copy(&mut server, &mut client);
             }
             let _ = client.shutdown(Shutdown::Both);
@@ -136,13 +67,6 @@ impl SocketGate {
             release: Some(release),
             relay: Some(relay),
         }
-    }
-}
-
-#[cfg(feature = "rdma")]
-impl SocketGate {
-    pub(super) fn resume(&mut self) {
-        self.release.take().unwrap().send(true).unwrap();
     }
 }
 

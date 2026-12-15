@@ -1625,8 +1625,6 @@ impl TransferEngine {
                 shm: None,
                 hp_cancel: None,
                 #[cfg(feature = "rdma")]
-                priority,
-                #[cfg(feature = "rdma")]
                 rdma_cancel: None,
                 #[cfg(feature = "cuda")]
                 remote_staging: request.remote_staging,
