@@ -26,32 +26,31 @@ pub(crate) struct Descriptor {
 impl Descriptor {
     pub(crate) fn encode(self) -> [u8; DESCRIPTOR_SIZE] {
         let mut out = [0u8; DESCRIPTOR_SIZE];
-        out[0..4].copy_from_slice(&self.qpn.to_be_bytes());
-        out[4..8].copy_from_slice(&self.psn.to_be_bytes());
-        out[8..10].copy_from_slice(&self.lid.to_be_bytes());
-        out[10] = self.mtu;
-        out[11] = self.link_layer;
-        out[12..28].copy_from_slice(&self.gid);
-        out[28..32].copy_from_slice(&self.rkey.to_be_bytes());
-        out[32..40].copy_from_slice(&self.address.to_be_bytes());
+        out[0..8].copy_from_slice(&self.address.to_be_bytes());
+        out[8..12].copy_from_slice(&self.rkey.to_be_bytes());
+        out[12..16].copy_from_slice(&self.qpn.to_be_bytes());
+        out[16..20].copy_from_slice(&self.psn.to_be_bytes());
+        out[20..22].copy_from_slice(&self.lid.to_be_bytes());
+        out[22] = self.mtu;
+        out[23] = self.link_layer;
+        out[24..40].copy_from_slice(&self.gid);
         out
     }
 
     pub(crate) fn decode_fields(bytes: &[u8; DESCRIPTOR_SIZE]) -> Self {
         let mut gid = [0u8; 16];
-        gid.copy_from_slice(&bytes[12..28]);
+        gid.copy_from_slice(&bytes[24..40]);
         Self {
-            qpn: u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
-            psn: u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
-            lid: u16::from_be_bytes([bytes[8], bytes[9]]),
-            mtu: bytes[10],
-            link_layer: bytes[11],
-            gid,
-            rkey: u32::from_be_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]),
             address: u64::from_be_bytes([
-                bytes[32], bytes[33], bytes[34], bytes[35], bytes[36], bytes[37], bytes[38],
-                bytes[39],
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
             ]),
+            rkey: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+            qpn: u32::from_be_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+            psn: u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+            lid: u16::from_be_bytes([bytes[20], bytes[21]]),
+            mtu: bytes[22],
+            link_layer: bytes[23],
+            gid,
         }
     }
 }

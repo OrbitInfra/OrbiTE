@@ -117,21 +117,30 @@ fn remote_slab_resolves_checked_offsets_and_session_pool_isolates_peers() {
 
 #[test]
 fn rdma_transport_initializes_lazily_and_handles_missing_runtime_cleanly() {
-    let transport = RdmaTransport::new(
+    match RdmaTransport::new(
         RdmaConfig::default(),
         None,
         #[cfg(feature = "cuda")]
         crate::runtime::proxy_manager::ProxyManager::new(4096, 1, crate::StagingLocation::Any)
             .unwrap(),
-    )
-    .unwrap();
-    // Lazy init: topology and NIC stats are empty before first native use.
-    assert!(transport.topology().unwrap().is_none());
-    assert!(transport.nic_load_stats().unwrap().is_empty());
-    let stats = transport.stats().unwrap();
-    assert_eq!(stats.active_devices, 0);
-    assert_eq!(stats.active_endpoints, 0);
-    transport
-        .close(std::time::Instant::now() + std::time::Duration::from_secs(1))
-        .unwrap();
+    ) {
+        Ok(transport) => {
+            // Lazy init: topology and NIC stats are empty before first native use.
+            assert!(transport.topology().unwrap().is_none());
+            assert!(transport.nic_load_stats().unwrap().is_empty());
+            let stats = transport.stats().unwrap();
+            assert_eq!(stats.active_devices, 0);
+            assert_eq!(stats.active_endpoints, 0);
+            transport
+                .close(std::time::Instant::now() + std::time::Duration::from_secs(1))
+                .unwrap();
+        }
+        Err(Error::Unavailable(msg)) => {
+            assert!(
+                msg.contains("libibverbs.so.1"),
+                "unexpected unavailable error: {msg}"
+            );
+        }
+        Err(other) => panic!("unexpected RDMA init error: {other:?}"),
+    }
 }

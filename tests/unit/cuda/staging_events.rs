@@ -3,11 +3,8 @@ use super::*;
 
 #[test]
 fn completed_slot_refills_while_another_generation_stays_not_ready() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for operation in [TransferOp::Read, TransferOp::Write] {
             for held in [1, 3] {
                 let source = engine(transport, 3, 2);

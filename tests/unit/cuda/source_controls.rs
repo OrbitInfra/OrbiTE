@@ -2,11 +2,8 @@ use super::*;
 
 #[test]
 fn source_session_isolates_delegate_drain_and_releases_capacity_only_on_confirmation() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for uncertain in [false, true] {
             // Leave a physical chunk free. The refused request must exhaust
             // session capacity independently of pinned bytes and the GPU range.

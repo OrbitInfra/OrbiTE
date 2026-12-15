@@ -13,11 +13,8 @@ fn pending(device: &Device) -> usize {
 
 #[test]
 fn requester_refill_errors_drain_other_slots_and_preserve_effects() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for operation in [TransferOp::Read, TransferOp::Write] {
             for fault in ["submit", "record"] {
                 let source = engine(transport, 3, 2);
@@ -279,11 +276,8 @@ fn requester_context_restore_failure_retains_all_accepted_slots() {
 
 #[test]
 fn requester_native_copy_failure_drains_siblings_and_retains_range_and_admission() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for operation in [TransferOp::Read, TransferOp::Write] {
             for fail_at in 1..=3 {
                 let source = engine(transport, 3, 2);

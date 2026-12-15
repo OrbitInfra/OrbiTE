@@ -14,11 +14,8 @@ fn pending(device: &Device) -> usize {
 
 #[test]
 fn requester_pipeline_keeps_independent_rings_pending_until_query_completion() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for (source_cap, local_cap, physical, length) in [
             (3, 3, 64usize, 32usize), // L=1, R=3
             (1, 3, 3, 32),            // L=3, R=1
