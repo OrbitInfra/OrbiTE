@@ -16,8 +16,8 @@ local feature build for RDMA rustdoc.
 
 ## Current public surface
 
-This is the current public surface for `0.1.0-beta.1`.
-This is an inventory, not a freeze: breaking changes are allowed before 0.1.0, including between betas. Hardware qualification is separate. Rust is the primary API.
+This is the current public surface for `0.1.0`.
+Hardware qualification is separate. Rust is the primary API.
 The following names and their public methods/fields are inventoried here; private
 transport owners, native function tables and test shims are not public APIs.
 Full signatures come from rustdoc for the chosen feature set. TENT

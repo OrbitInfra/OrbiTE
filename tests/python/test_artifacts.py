@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "scripts/check-python-artifacts.py"
-VERSION = "0.1.0b1"
+VERSION = "0.1.0"
 
 
 class ArtifactValidation(unittest.TestCase):

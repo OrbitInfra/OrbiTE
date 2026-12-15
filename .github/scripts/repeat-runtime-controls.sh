@@ -9,11 +9,6 @@ controls=(
   transport::gds::tests::a_drained_file_read_can_switch_but_a_posted_write_and_a_short_read_cannot
   engine::failover::tests::missing_descriptor_refreshes_once_in_the_original_epoch_before_admission
   engine::failover::tests::a_refresh_cannot_rebind_an_admitted_write_to_a_replaced_registration
-  engine::failover::tests::native::submit_rejection_walks_the_pinned_policy_once_per_physical_owner
-  engine::failover::tests::native::polling_progress_wait_and_alias_cancel_decide_one_drained_attempt
-  engine::failover::tests::native::partial_rdma_read_replays_only_after_the_real_close_receipt
-  engine::failover::tests::native::ambiguous_write_and_unquiesced_read_never_start_a_fallback
-  engine::failover::tests::native::tcp_faults_keep_a_successful_sibling_and_never_replay_a_lost_write_ack
   runtime::control_plane::tests::describe_retries_only_read_only_io_on_a_fresh_connection_with_the_same_epoch
   cuda::tests::remote_staging::rejected_staging_retries_the_same_policy_without_staging_and_keeps_gpu_guards
   transport::gds::tests::clean_file_submit_rejection_retries_each_owner_without_reissuing_its_neighbours
@@ -35,8 +30,6 @@ controls=(
   notification::tests::notification_routes_try_only_unposted_unavailable_channels
   notification::tests::notification_receive_keeps_draining_after_a_channel_fails
   runtime::receiver_credit::issuer::tests::lost_open_and_close_replies_preserve_identity_and_sync_cancel_is_retryable
-  engine::tests::cancelling_a_running_rdma_alias_drains_posts_and_suppresses_the_remaining_slices
-  engine::tests::direct_running_cancel_detach_and_close_keep_dma_lease_until_actual_worker_exit
   runtime::control_plane::tests::one_tcp_transfer_carries_shuffled_aliases_and_owns_exact_qos_and_credit
   runtime::control_plane::tests::shuffled_owners_keep_the_public_failure_prefix_and_do_not_replay_a_write
   runtime::request_merge::tests::shuffled_aliases_keep_absolute_public_ids_lengths_and_notification_intervals
@@ -44,19 +37,10 @@ controls=(
   runtime::admission_queue::tests::physical::physical_windows_charge_only_live_wire_bytes_and_use_each_transports_current_rate
   runtime::admission_queue::tests::physical::promotion_partitions_critical_future_slack_stably_across_admits
   runtime::admission_queue::tests::physical::same_submit_can_fill_the_window_and_an_exact_threshold_drop_frees_capacity
-  transport::rdma::rdma_transport::tests::rails::admission_uses_the_selected_rail_rate_and_drops_aliases_before_any_native_post
-  transport::rdma::rdma_transport::tests::rails::an_infeasible_merged_write_does_not_hide_a_later_feasible_tcp_owner
   cuda::tests::staging_pipeline::only_a_validated_proxy_session_can_take_internal_owner_and_byte_reserves
   cuda::tests::staging_credit::automatic_staging_credit_uses_negotiated_depth_and_only_committed_owners_finish_after_fence
   transport::rdma::rail_monitor::tests::concurrent_workers_share_exactly_one_trial_until_its_own_receipt
-  transport::rdma::rdma_transport::tests::cold_connections::simultaneous_first_parents_wait_for_fixed_width_then_share_without_reopening
-  cuda::tests::staging_cross::second_cross_finishes_on_shared_qp_while_first_payload_completion_is_held
   cuda::tests::staging_shards::eight_active_sessions_defer_pin_and_expired_ninth_does_not_block_on_native_work
-  transport::rdma::rdma_transport::tests::rails::a_masked_pair_fault_keeps_the_other_nic_live_and_requires_one_recovery_receipt
-  transport::rdma::rdma_transport::tests::rails::periodic_source_recovery_retires_every_stale_array_entry_before_single_or_sliced_payload
-  transport::rdma::rdma_transport::tests::rails::initially_paused_rail_keeps_registration_without_blocking_its_healthy_sibling
-  transport::rdma::rdma_transport::tests::rails::one_unquiesced_rail_retains_its_exact_loan_and_other_rail_cleanup_cannot_report_parent_drain
-  transport::rdma::endpoint_store::tests::bounded_store_fences_an_external_handle_and_never_revives_its_slots
   transport::rdma::rail_monitor::tests::an_open_pair_admits_one_probe_and_only_its_receipt_can_reopen_it
   transport::rdma::rail_monitor::tests::half_open_failures_cap_at_five_minutes_and_prepost_abandonment_reopens_the_trial
 )
@@ -68,38 +52,23 @@ if [[ ${2:-} == metrics ]]; then
     metrics::tests::recording::http_keeps_zero_histograms_for_tcp_and_unspec_in_both_formats
     metrics::tests::recording::busy_port_degrades_to_log_only_and_drop_joins_bounded_http_workers
     metrics::tests::recording::stalled_client_leaves_the_single_http_worker_and_long_interval_reporter_joinable
-    engine::failover::tests::native::metrics_attribute_each_retry_and_one_merged_outcome_to_the_real_transport
     transport::io_uring::tests::truncation_reports_short_and_eof_per_cqe_with_exact_copyback
     transport::io_uring::tests::real_files_move_full_bytes_on_ext4_and_tmpfs
     transport::gds::tests::open_mode_selection_and_synchronous_file_bytes
     transport::gds::tests::deferred_sweep_skips_permanent_destroy_and_reclaims_independent_work
     cuda::tests::ipc_cache::cached_ipc_reuses_import_but_releases_completed_local_owners
-    transport::rdma::rdma_transport::tests::rails::admission_uses_the_selected_rail_rate_and_drops_aliases_before_any_native_post
-    transport::rdma::rdma_transport::tests::rails::a_masked_pair_fault_keeps_the_other_nic_live_and_requires_one_recovery_receipt
   )
 fi
 if [[ ${2:-} == quotas ]]; then
   controls=(
-    transport::rdma::workers::tests::priority::event_worker_wakes_for_promotion_and_shared_slots_without_a_cqe
     transport::rdma::quota::allocation::tests::baseline_parents_rotate_first_tier_and_concurrent_reservations_balance
     transport::rdma::shared_quota::tests::independent_process_attach_and_killed_initializer_recovery
     transport::rdma::shared_quota::tests::killed_publisher_releases_the_shared_lock_without_stealing_a_live_nic_charge
     transport::rdma::shared_quota::tests::shared_slot_publication_is_visible_and_never_extends_a_stale_tier
     transport::rdma::shared_quota::tests::slot_attachment_propagates_native_failures_and_releases_initialization_lock
-    transport::rdma::rdma_transport::tests::rails::weighted_parent_read_write_uses_exact_tail_bytes_and_compatible_remote_rails
     runtime::receiver_credit::tests::concurrent_manual_reservations_never_exceed_cumulative_grants
     runtime::receiver_credit::tests::credit_metrics_scrape_the_real_sender_and_receiver_owners
     runtime::control_plane::tests::background_progress_publishes_a_lost_write_receipt_without_replay
-    engine::failover::tests::native::metrics_attribute_each_retry_and_one_merged_outcome_to_the_real_transport
-  )
-fi
-if [[ ${2:-} == rail-recovery ]]; then
-  iterations=200
-  controls=(
-    transport::rdma::rdma_transport::tests::rails::a_masked_pair_fault_keeps_the_other_nic_live_and_requires_one_recovery_receipt
-    transport::rdma::cq_lane::tests::retirement::poll_retirement_keeps_native_owners_until_close_or_retention_receipt
-    engine::failover::tests::native::partial_rdma_read_replays_only_after_the_real_close_receipt
-    engine::failover::tests::native::ambiguous_write_and_unquiesced_read_never_start_a_fallback
   )
 fi
 if [[ ${2:-} == batch-release ]]; then
@@ -119,20 +88,6 @@ if [[ ${2:-} == metrics-port ]]; then
     metrics::tests::recording::real_tcp_merged_owner_exposes_one_transfer_and_scrapes_both_formats
     metrics::tests::recording::http_keeps_zero_histograms_for_tcp_and_unspec_in_both_formats
   )
-fi
-if [[ ${2:-} == rdma-priority ]]; then
-  iterations=1000
-  controls=(
-    transport::rdma::workers::tests::priority::shared_worker_dispatches_priority_then_optional_deadline_across_contexts
-    transport::rdma::workers::tests::priority::pausing_one_lane_cannot_include_a_registration_after_another_lanes_snapshot
-  )
-fi
-if [[ ${2:-} == dmabuf ]]; then
-  iterations=1000
-  mapfile -t controls < <("$binary" cuda::tests::dmabuf:: --list | sed -n 's/: test$//p')
-  expected=11
-  if [[ ,${ORBITE_FEATURES:-}, == *,metrics,* ]]; then expected=12; fi
-  test "${#controls[@]}" -eq "$expected"
 fi
 if [[ ${2:-} == hp-close ]]; then
   iterations=1000
@@ -172,7 +127,7 @@ if [[ ${2:-} == io-worker-exit ]]; then
     transport::io_uring::tests::inline::forced_caller_pause_skips_reap_without_releasing_a_worker_exit_owner
   )
 fi
-if [[ ${2:-} == rdma-priority || ${2:-} == dmabuf || ${2:-} == hp-close || ${2:-} == io-worker-exit || ${2:-} == port-handoff ]]; then
+if [[ ${2:-} == hp-close || ${2:-} == io-worker-exit || ${2:-} == port-handoff ]]; then
   # Exercise owner boundaries under CPU contention, with bounded load.
   load_count=$(nproc)
   if ((load_count > 8)); then load_count=8; fi

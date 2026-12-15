@@ -184,7 +184,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "orbit-rdma"
 version = "0.4.0"
-source = "git+https://github.com/OrbitInfra/OrbitRDMA.git?rev=d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6#d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4aaadbf05f0b665bc30f107fbf11ec90e140f799824052157bec6e4315dfa15"
 dependencies = [
  "bindgen",
  "libc",
@@ -194,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "orbite"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "cudarc",
  "io-uring",
@@ -212,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "orbite-python"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "log",
