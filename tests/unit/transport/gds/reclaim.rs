@@ -58,7 +58,7 @@ fn consecutive_poll_errors_quarantine_once_and_pending_resets_the_streak() -> Re
     }
     assert_eq!(mock.polls.load(Ordering::Acquire), polls);
     assert_eq!(mock.destroys.load(Ordering::Acquire), 0);
-    assert!(local.read(0, &mut [0]).is_err());
+    assert!(local.write(0, &[0]).is_err());
     // Keep the uncertain handle, fd and loan just as permanent quarantine does.
     std::mem::forget((live, request));
     Ok(())

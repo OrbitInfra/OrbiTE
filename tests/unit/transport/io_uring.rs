@@ -893,7 +893,7 @@ fn a_missing_cqe_at_the_drain_deadline_quarantines_the_submitted_span() -> Resul
 
     assert!(second.ring.upgrade().is_some());
     f.engine.unregister_memory(&f.memory)?;
-    assert!(f.memory.read([9, 1][observed], &mut [0; 2]).is_err());
+    assert!(f.memory.write([9, 1][observed], &[0; 2]).is_err());
     assert_eq!(f.engine.stats()?.inflight_bytes, 4);
     assert!(matches!(
         f.engine.close_file_segment(&f.segment, Duration::ZERO),
@@ -1059,10 +1059,13 @@ fn file_selection_and_preflight_have_no_effects_on_rejection() -> Result<()> {
         ),
         Err(Error::Unavailable(_))
     ));
-    // Exclusive memory loans reject aliases before any SQE is published.
+    // Exclusive write DMA loans reject local aliases before any SQE is published.
     f.memory.write(1, b"XY")?;
-    let overlap = f.run(TransferOp::Write, &[low.clone(), low.clone()])?;
+    let overlap = f.run(TransferOp::Read, &[low.clone(), low.clone()])?;
     assert!(!overlap.is_complete() && overlap.locally_drained);
+    let mut untouched = [0u8; 2];
+    f.memory.read(1, &mut untouched)?;
+    assert_eq!(&untouched, b"XY");
     assert_eq!(fs::read(&f.path)?, b"abcd");
     let peer = f
         .engine
@@ -1407,6 +1410,39 @@ fn configured_pool_is_bounded_and_remains_lazy() -> Result<()> {
             .is_err()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn sequential_batches_reuse_pooled_io_uring_instances() -> Result<()> {
+    if !kernel() {
+        return Ok(());
+    }
+    let mut f = Fixture::new(
+        &std::env::temp_dir(),
+        b"abcdefgh",
+        TransferEngine::new(EngineConfig::default())?,
+    )?;
+    let setups = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let setups_clone = Arc::clone(&setups);
+    let io = Arc::get_mut(&mut f.engine)
+        .unwrap()
+        .io_uring
+        .as_mut()
+        .unwrap();
+    io.available = Arc::new(true.into());
+    io.create = Arc::new(move |count| {
+        setups_clone.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ring::create(count)
+    });
+
+    for round in 0..5u8 {
+        f.memory.write(0, &[0x30 + round; 4])?;
+        let req = [f.request(0, 0, 4)];
+        assert!(f.run(TransferOp::Write, &req)?.is_complete());
+        assert!(f.run(TransferOp::Read, &req)?.is_complete());
+    }
+    assert_eq!(setups.load(std::sync::atomic::Ordering::Relaxed), 1);
     Ok(())
 }
 

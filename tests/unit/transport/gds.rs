@@ -630,7 +630,7 @@ fn pending_cufile_io_past_the_destruction_window_keeps_all_owners_until_late_rea
     assert_eq!(f.engine.stats()?.inflight_bytes, 8);
     assert_eq!(f.engine.stats()?.gds.quarantined_batches, 1);
     f.engine.unregister_memory(&m)?;
-    assert!(m.read(0, &mut [0]).is_err());
+    assert!(m.write(0, &[0]).is_err());
     assert!(matches!(b.free(), Err(Error::BatchBusy)));
     assert!(matches!(
         f.engine.close_file_segment(&f.segment, Duration::ZERO),
@@ -973,7 +973,7 @@ fn deferred_sweep_skips_permanent_destroy_and_reclaims_independent_work() -> Res
         f.engine.allocate_batch(1),
         Err(Error::ResourceExhausted)
     ));
-    assert!(healthy.read(0, &mut [0]).is_err());
+    assert!(healthy.write(0, &[0]).is_err());
     mock.held.store(false, Ordering::Release);
     while f.engine.stats()?.allocated_batches != 1 {
         assert!(Instant::now() < end);

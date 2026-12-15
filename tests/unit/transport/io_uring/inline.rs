@@ -245,7 +245,10 @@ fn pending_small_file_handoff_keeps_loans_through_cancel_timeout_and_close() -> 
             Err(Error::Timeout)
         ));
         f.engine.unregister_memory(&f.memory)?;
-        assert!(f.memory.read(1, &mut [0; 4]).is_err());
+        assert!(f.memory.write(1, &[0; 4]).is_err());
+        if op == TransferOp::Read {
+            assert!(f.memory.read(1, &mut [0; 4]).is_err());
+        }
         assert_eq!(f.engine.stats()?.inflight_bytes, 4);
         release.send(()).unwrap();
         assert_eq!(batch.wait(TIMEOUT)?.completed_tasks, 1);
@@ -313,7 +316,7 @@ fn failed_worker_handoff_quarantines_the_accepted_sqe_without_replay() -> Result
             Err(Error::Timeout)
         ));
         f.engine.unregister_memory(&f.memory)?;
-        assert!(f.memory.read(1, &mut [0; 8]).is_err());
+        assert!(f.memory.write(1, &[0; 8]).is_err());
         // Actual kernel WRITE completed, but no release receipt reached the owner.
         assert_eq!(fs::read(&f.path)?, vec![0x9a; 8]);
         drop(batch);
@@ -407,7 +410,10 @@ fn worker_exit_receipts(pause: bool) -> Result<()> {
                 ));
             }
             f.engine.unregister_memory(&f.memory)?;
-            assert!(f.memory.read(1, &mut [0; 8]).is_err());
+            assert!(f.memory.write(1, &[0; 8]).is_err());
+            if op == TransferOp::Read {
+                assert!(f.memory.read(1, &mut [0; 8]).is_err());
+            }
             // Real kernel I/O ran once; its withheld CQE cannot authorize READ
             // copy-back, a release or replay, even after the public batch drops.
             assert_eq!(

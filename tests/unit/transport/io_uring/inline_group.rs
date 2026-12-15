@@ -201,10 +201,12 @@ fn check_lost_group_worker(dir: &Path, op: TransferOp) -> Result<()> {
                 TransferOp::Write => RemoteEffect::Unknown,
             }
         );
-        assert!(matches!(
-            f.memory.read(i * 2, &mut [0]),
-            Err(Error::Unavailable(_))
-        ));
+        if op == TransferOp::Read {
+            assert!(matches!(
+                f.memory.read(i * 2, &mut [0]),
+                Err(Error::Unavailable(_))
+            ));
+        }
         assert!(matches!(
             f.memory.write(i * 2, &[0]),
             Err(Error::Unavailable(_))

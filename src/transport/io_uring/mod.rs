@@ -424,7 +424,8 @@ impl Submitted {
             let mut batch = ManuallyDrop::into_inner(live);
             drop(batch.tasks);
             drop(batch.iovecs);
-            let can_recycle = drain.submit_error == 0 && batch.ring.queued() == 0;
+            let can_recycle =
+                unsent.is_empty() && batch.ring.reusable() && batch.ring.queued() == 0;
             if let Some(transport) = transport.filter(|_| can_recycle) {
                 transport.pool.recycle_ring(batch.ring);
             }
