@@ -473,7 +473,11 @@ impl TransferEngine {
         match run() {
             Ok(started) => {
                 consumed = Some(started.consumed());
-                match started.complete_small(submission.operation, Some((&attempts, 0))) {
+                match started.complete_small(
+                    submission.operation,
+                    Some((&attempts, 0)),
+                    self.io_uring.as_ref(),
+                ) {
                     Ok(done) => report = done,
                     Err(pending) => {
                         for i in 0..pending.consumed() {
@@ -510,7 +514,11 @@ impl TransferEngine {
             outcomes: None,
         };
         let consumed = pending.consumed();
-        let report = pending.finish(submission.operation, Some((&attempts, 0)));
+        let report = pending.finish(
+            submission.operation,
+            Some((&attempts, 0)),
+            self.io_uring.as_ref(),
+        );
         self.finish_inline_file(submission, progress, Some(consumed), report)
     }
 

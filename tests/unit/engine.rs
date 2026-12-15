@@ -627,7 +627,7 @@ fn requester_shared_cq_failure_cannot_report_drain_after_retaining_native_owners
     assert_eq!(stats.inflight_batches, 1);
     assert_eq!(
         stats.runtime_queue.unwrap(),
-        RuntimeQueueStats {
+        crate::RuntimeQueueStats {
             deadline_infeasible_drops: 0,
             queued_owners: 0,
             queued_bytes: 0,

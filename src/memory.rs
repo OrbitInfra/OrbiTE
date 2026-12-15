@@ -819,6 +819,7 @@ pub(crate) struct DmaLease {
     _shared_access: Option<crate::transport::shm::RangeLock>,
     _registration: RegisteredMemory,
     allocation: MemoryBacking,
+    #[cfg(any(feature = "rdma", feature = "io-uring"))]
     range: Range<usize>,
     host_lease_id: u64,
     address: NonNull<u8>,
@@ -1033,8 +1034,7 @@ impl RegisteredMemory {
                 .ok_or(Error::InvalidRange)?;
         #[cfg(target_os = "linux")]
         let shared_access;
-        let host_lease_id;
-        match &self.0.allocation {
+        let host_lease_id = match &self.0.allocation {
             MemoryBacking::Host(memory) => {
                 let mut backing = memory
                     .backing
@@ -1045,14 +1045,14 @@ impl RegisteredMemory {
                 {
                     shared_access = backing.bytes.shm_lock(&range, write)?;
                 }
-                host_lease_id = match backing.leases.insert(range.clone(), write, LeaseKind::Dma) {
+                match backing.leases.insert(range.clone(), write, LeaseKind::Dma) {
                     Ok(id) => id,
                     Err(err) => {
                         #[cfg(target_os = "linux")]
                         let _ = crate::transport::shm::RangeLock::finish(shared_access);
                         return Err(err);
                     }
-                };
+                }
             }
             #[cfg(all(feature = "cuda", feature = "rdma"))]
             MemoryBacking::Cuda(memory) => {
@@ -1061,16 +1061,17 @@ impl RegisteredMemory {
                 {
                     shared_access = None;
                 }
-                host_lease_id = 0;
+                0
             }
             #[cfg(all(feature = "cuda", not(feature = "rdma")))]
             MemoryBacking::Cuda(_) => return Err(Error::Unavailable("file I/O requires DRAM")),
-        }
+        };
         Ok(DmaLease {
             #[cfg(target_os = "linux")]
             _shared_access: shared_access,
             _registration: self.clone(),
             allocation: self.0.allocation.clone(),
+            #[cfg(any(feature = "rdma", feature = "io-uring"))]
             range,
             host_lease_id,
             address,
