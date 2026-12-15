@@ -1,9 +1,7 @@
 # Capabilities
 
-This page summarizes current `main`, including unreleased documentation updates.
-`0.1.0-beta.1` was published on November 12, 2026; its API remains unstable.
-Source updates do not retroactively change that artifact's evidence; see
-[release notes](releases.md).
+This page summarizes `0.1.0` (`main`). See [release notes](releases.md) for
+published artifacts and limits.
 
 | Status | Meaning |
 | --- | --- |

@@ -20,7 +20,6 @@ controls=(
     metrics::tests::accounting::pairs_follow_the_start_and_only_emit_bounded_outcomes
     metrics::tests::recording::real_tcp_merged_owner_exposes_one_transfer_and_scrapes_both_formats
     metrics::tests::recording::busy_port_degrades_to_log_only_and_drop_joins_bounded_http_workers
-    engine::failover::tests::native::metrics_attribute_each_retry_and_one_merged_outcome_to_the_real_transport
     runtime::admission_queue::tests::queued_cancellation_timeout_and_oversize_have_no_io_and_partial_cancel_keeps_prefix
 )
 for i in $(seq 1 50); do

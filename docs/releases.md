@@ -1,6 +1,12 @@
 # Release notes
 
-## Unreleased
+## 0.1.0
+
+`0.1.0` establishes the `0.1.x` Rust and Python release line on top of
+`orbit-rdma 0.4.0`, with a rewritten zero-allocation RDMA data plane, shared-read
+host memory leases, and bounded `io_uring` ring pooling.
+
+### Changes since 0.1.0-beta.1
 
 - **OrbitRDMA 0.4.0 zero-allocation core & 0-RTT persistent slab RDMA**:
   Rewrote the RDMA transport directly over `orbit_rdma::core`

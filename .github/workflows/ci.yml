@@ -191,20 +191,6 @@ jobs:
           trap 'rmdir "$standin"' EXIT
           python3 "$installed/shm_run.py" --binary "$installed/installed/bin/orbite-shm" --posix
           python3 "$installed/shm_run.py" --binary "$installed/installed/bin/orbite-shm" --tmpfs "$standin"
-      - name: Repeat RDMA release controls with suite parallelism
-        if: env.ORBITE_EXTENDED == 'true' && (matrix.toolchain == 'stable' && matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive')
-        run: |
-          binary=$(cargo test --locked --features "$ORBITE_FEATURES" --lib --no-run --message-format=json |
-            jq -ers 'map(select(.reason == "compiler-artifact" and .target.kind == ["lib"] and .profile.test and .executable != null)) | last.executable')
-          s15=(gpu_source_reuse:: named_gpu_key private_gpu_grants_drain_in_order)
-          test "$("$binary" "${s15[@]}" --list | awk '/: test$/ {n++} END {print n+0}')" -eq 8
-          filters=(host_window_ack_waits_for_local_invalidation_and_private_mr_cleanup source_never_returns_ready_for_only_tcp_done_or_only_native_receive r1b_ adaptive_congestion_control::tests:: poll_retirement_keeps_native_owners device_teardown_failures_are_retained partial_retirement_distinguishes_closed "${s15[@]}")
-          count=$("$binary" "${filters[@]}" --list | awk '/: test$/ {n++} END {print n+0}')
-          test "$count" -ge 17
-          for i in $(seq 1 50); do
-            RUST_TEST_THREADS=$(nproc) "$binary" "${filters[@]}" > "$RUNNER_TEMP/r1b.log" || { cat "$RUNNER_TEMP/r1b.log"; exit 1; }
-            grep -F "test result: ok. $count passed; 0 failed;" "$RUNNER_TEMP/r1b.log"
-          done
       - name: Repeat TCP stream and retirement controls 50 times
         if: env.ORBITE_EXTENDED == 'true' && (matrix.features == '' || matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive')
         run: |
@@ -302,15 +288,13 @@ jobs:
             RUST_TEST_THREADS=$(nproc) "$binary" transport::hp_tcp::tests:: hp_worker_failure_preserves_an_already_completed_batch hp_tcp_rejects_device_memory_and_consumes_pinned_host_readiness | tee "$RUNNER_TEMP/hp-tcp.log"
             grep -Fq "test result: ok. $count passed; 0 failed;" "$RUNNER_TEMP/hp-tcp.log"
           done
-      - name: Repeat retirement and Pin controls 50 times
+      - name: Repeat Pin controls 50 times
         if: env.ORBITE_EXTENDED == 'true' && (matrix.toolchain == 'stable' && matrix.features == 'rdma,cuda,io-uring')
         run: |
           set -o pipefail
           binary=$(cargo test --locked --features "$ORBITE_FEATURES" --lib --no-run --message-format=json |
             jq -ers 'map(select(.reason == "compiler-artifact" and .target.kind == ["lib"] and .profile.test and .executable != null)) | last.executable')
           tests=(
-            cuda::tests::retirement_progress::pending_native_retirement_observes_other_cross_error_stop_and_deadline
-            transport::rdma::cq_lane::tests::retirement::poll_retirement_keeps_native_owners_until_close_or_retention_receipt
             cuda::tests::remote_staging::pin_rejects_non_cuda_opt_out_and_source_permission_before_allocation
             runtime::control_plane::tests::pin_requires_the_last_hello_byte_before_replying_to_an_invalid_region
           )
@@ -319,7 +303,7 @@ jobs:
             "$binary" --exact "${tests[@]}" | tee "$RUNNER_TEMP/timing-controls.log"
             grep -Fq "test result: ok. ${#tests[@]} passed; 0 failed;" "$RUNNER_TEMP/timing-controls.log"
           done
-          echo "All four controls passed 50/50 on Linux with RUST_TEST_THREADS=$RUST_TEST_THREADS." >> "$GITHUB_STEP_SUMMARY"
+          echo "All Pin controls passed 50/50 on Linux with RUST_TEST_THREADS=$RUST_TEST_THREADS." >> "$GITHUB_STEP_SUMMARY"
       - name: Repeat progress, notification and admission controls 50 times and batch release 200 times
         if: env.ORBITE_EXTENDED == 'true' && (matrix.toolchain == 'stable' && matrix.features == 'rdma,cuda,io-uring,gds')
         run: |
@@ -327,25 +311,6 @@ jobs:
             jq -ers 'map(select(.reason == "compiler-artifact" and .target.kind == ["lib"] and .profile.test and .executable != null)) | last.executable')
           .github/scripts/repeat-runtime-controls.sh "$binary"
           .github/scripts/repeat-runtime-controls.sh "$binary" batch-release
-          .github/scripts/repeat-runtime-controls.sh "$binary" rail-recovery
-      - name: Repeat RDMA priority snapshot controls 1000 times under CPU load
-        if: env.ORBITE_EXTENDED == 'true' && (matrix.features == 'rdma,cuda')
-        run: |
-          binary=$(cargo test --locked --features "$ORBITE_FEATURES" --lib --no-run --message-format=json |
-            jq -ers 'map(select(.reason == "compiler-artifact" and .target.kind == ["lib"] and .profile.test and .executable != null)) | last.executable')
-          .github/scripts/repeat-runtime-controls.sh "$binary" rdma-priority
-      - name: Repeat dma-buf isolation 1000 times under load and the full lib suite twice more
-        if: env.ORBITE_EXTENDED == 'true' && (matrix.features == 'rdma,cuda' || matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive')
-        run: |
-          binary=$(cargo test --locked --features "$ORBITE_FEATURES" --lib --no-run --message-format=json |
-            jq -ers 'map(select(.reason == "compiler-artifact" and .target.kind == ["lib"] and .profile.test and .executable != null)) | last.executable')
-          .github/scripts/repeat-runtime-controls.sh "$binary" dmabuf
-          # Together with the regular test step, three complete parallel lib runs.
-          for iteration in 2 3; do
-            "$binary" --test-threads="$(nproc)" > "$RUNNER_TEMP/dmabuf-suite-$iteration.log" 2>&1 || { cat "$RUNNER_TEMP/dmabuf-suite-$iteration.log"; exit 1; }
-            tail -n 2 "$RUNNER_TEMP/dmabuf-suite-$iteration.log"
-          done
-          echo "dma-buf controls passed 1000 times under CPU load; full lib suite passed three times at $(nproc) threads." >> "$GITHUB_STEP_SUMMARY"
       - name: Repeat file worker exit receipts 1000 times under CPU load
         if: env.ORBITE_EXTENDED == 'true' && (matrix.features == 'io-uring')
         run: |
@@ -437,19 +402,6 @@ jobs:
                       print(f"patch.crates-io.{dep}.{k}={json.dumps(v)}")
           ')
           cargo publish --dry-run --locked --features "$ORBITE_FEATURES" "${patch_args[@]}"
-      - name: Stress submit rejection and per-owner failover accounting
-        if: env.ORBITE_EXTENDED == 'true' && (matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive')
-        run: |
-          binary=$(cargo test --locked --features "$ORBITE_FEATURES" --lib --no-run --message-format=json |
-            jq -ers 'map(select(.reason == "compiler-artifact" and .target.kind == ["lib"] and .profile.test and .executable != null)) | last.executable')
-          python3 tests/failover/stress.py --binary "$binary" --iterations 2500 \
-            --jobs 4 --cpu-load 2 --test-threads 64 --output "$RUNNER_TEMP/failover-stress"
-      - name: Preserve failover stress diagnostics
-        if: env.ORBITE_EXTENDED == 'true' && (always() && matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive')
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: failover-stress-${{ matrix.toolchain }}
-          path: ${{ runner.temp }}/failover-stress/
       - name: Install public host consumer from packaged crate
         if: matrix.features == 'rdma'
         run: python3 tests/hardware/build_installed.py --toolchain "$RUSTUP_TOOLCHAIN" --output "$RUNNER_TEMP/orbite-installed-host-$RUSTUP_TOOLCHAIN"

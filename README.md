@@ -39,18 +39,18 @@ cross-node reuse. [OrbitKV architecture](https://github.com/OrbitInfra/OrbitKV/b
 
 ## Quick Start
 
-Install the published beta on Linux with Rust 1.85+ or CPython 3.10–3.14.
+Install the published release on Linux with Rust 1.85+ or CPython 3.10–3.14.
 
 <!-- installed-quickstart-start -->
 
 ```sh
-cargo install orbite --version 0.1.0-beta.1 --locked --features io-uring --example orbite-quickstart
+cargo install orbite --version 0.1.0 --locked --features io-uring --example orbite-quickstart
 orbite-quickstart
 ```
 
 ```sh
 # Or Python, in a virtual environment:
-python -m pip install orbite==0.1.0b1
+python -m pip install orbite==0.1.0
 python -I -m orbite.quickstart
 ```
 
@@ -62,7 +62,7 @@ is an error. [Source and prerequisites](docs/getting-started.md#installed-quicks
 
 ## Status
 
-[Beta.1 was published November 12, 2026.](docs/releases.md) Current `main` runs on the **OrbitRDMA 0.4.0** zero-allocation core with default 0-RTT persistent slab MRs (`RdmaSecurityMode::PersistentSlab`), lock-free per-lane `CqGroup` workers, shared-read / exclusive-write range leases, bounded `io_uring` ring pooling, and a unified `TransportBackend` contract. Linux CI covers the CPU paths above. Current GPU, RDMA and GDS profiles await hardware qualification. [Qualification records](docs/qualification.md)
+[`0.1.0`](docs/releases.md) runs on the **OrbitRDMA 0.4.0** zero-allocation core with default 0-RTT persistent slab MRs (`RdmaSecurityMode::PersistentSlab`), lock-free per-lane `CqGroup` workers, shared-read / exclusive-write range leases, bounded `io_uring` ring pooling, and a unified `TransportBackend` contract. Linux CI covers the CPU paths above. Current GPU, RDMA and GDS profiles await hardware qualification. [Qualification records](docs/qualification.md)
 APIs may break between betas; the 0.1.x API and wire freeze begins at 0.1.0.
 
 ## License

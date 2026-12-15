@@ -176,7 +176,7 @@ class Contract(unittest.TestCase):
     def test_installed_distribution_and_surface(self):
         self.assertNotIn("/python/orbite/", str(Path(te.__file__).resolve()))
         import importlib.metadata
-        self.assertEqual(importlib.metadata.version("orbite"), "0.1.0b1")
+        self.assertEqual(importlib.metadata.version("orbite"), "0.1.0")
         for name in ("TransferEngine", "EngineConfig", "Memory", "RegisteredMemory", "RemoteSegment", "FileSegment", "Batch", "TransferRequest", "TaskStatus", "Notification"):
             self.assertTrue(hasattr(te, name), name)
         for name in ("TentException", "Request", "TransferStatusEnum", "TransportType", "kWildcardLocation", "LOCAL_SEGMENT_ID", "UB", "MPCOMM"):

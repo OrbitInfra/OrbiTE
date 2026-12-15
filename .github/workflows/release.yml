@@ -205,7 +205,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.version.outputs.tag }}
-        run: gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "$RELEASE_TAG" --notes-file release-artifacts/RELEASE-NOTES.md release-artifacts/*.crate release-artifacts/*.whl release-artifacts/*.tar.gz release-artifacts/SHA256SUMS
+        run: |
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" --verify-tag "${flags[@]}" --title "$RELEASE_TAG" --notes-file release-artifacts/RELEASE-NOTES.md release-artifacts/*.crate release-artifacts/*.whl release-artifacts/*.tar.gz release-artifacts/SHA256SUMS
 
   outcome:
     needs: [version, artifacts, pypi, crates-io, github-release]

@@ -8,8 +8,8 @@ alias. Rust remains the primary interface.
 ## Install and configure
 
 Wheels target CPython 3.10–3.14 on Linux x86_64 and aarch64. The maintainer
-publishes releases; CI builds installable review artifacts. Python beta.1 is
-`0.1.0b1`. The published profile includes RDMA, CUDA, io_uring, GDS and
+publishes releases; CI builds installable review artifacts. The current Python
+release is `0.1.0`. The published profile includes RDMA, CUDA, io_uring, GDS and
 metrics (plus the hidden adaptive reference core). Verbs, CUDA and cuFile are
 loaded from the host only when requested; wheels do not bundle these native
 libraries or require them at import.

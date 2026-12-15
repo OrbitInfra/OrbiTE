@@ -4,7 +4,7 @@ default-members = ["."]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-beta.1"
+version = "0.1.0"
 
 [package]
 name = "orbite"
@@ -165,6 +165,3 @@ required-features = ["gds"]
 name = "gdr_dmabuf"
 path = "tests/hardware/gdr_dmabuf.rs"
 required-features = ["rdma", "cuda"]
-
-[patch.crates-io]
-orbit-rdma = { git = "https://github.com/OrbitInfra/OrbitRDMA.git", rev = "d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6" }

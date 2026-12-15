@@ -60,7 +60,7 @@ class ReleaseControls(unittest.TestCase):
 
     def test_versions_and_tag_gate(self):
         rust, python = release.versions()
-        self.assertEqual((rust, python), ("0.1.0-beta.1", "0.1.0b1"))
+        self.assertEqual((rust, python), ("0.1.0", "0.1.0"))
         for event in ("pull_request", "workflow_dispatch"):
             self.assertFalse(release.selection(rust, "refs/heads/main", event, True)[1])
         self.assertFalse(release.selection(rust, "refs/tags/v" + rust, "pull_request", False)[1])
@@ -78,7 +78,7 @@ class ReleaseControls(unittest.TestCase):
                 if fault == "pyproject.toml":
                     text = text.replace('dynamic = ["version"]', 'version = "0.0.1"\ndynamic = []')
                 else:
-                    text = text.replace("0.1.0-beta.1", "0.0.1")
+                    text = text.replace("0.1.0", "0.0.1")
                 path.write_text(text)
                 with self.subTest(fault=fault), self.assertRaises(ValueError):
                     release.versions(root)
@@ -88,11 +88,11 @@ class ReleaseControls(unittest.TestCase):
             root = copy_version_sources(directory)
             notes = root / "docs/releases.md"
             for suffix in ("", " — preparation"):
-                notes.write_text(f"## Unreleased\nChanges\n## 0.1.0-beta.1{suffix}\nCurrent\n## 0.1.0-alpha.1\nOld")
+                notes.write_text(f"## Unreleased\nChanges\n## 0.1.0{suffix}\nCurrent\n## 0.1.0-beta.1\nOld")
                 with self.subTest(suffix=suffix):
-                    self.assertEqual(release.versions(root), ("0.1.0-beta.1", "0.1.0b1"))
-            for text in ("## Unreleased\nNo version", "## 0.0.1\nWrong version\n## 0.1.0-beta.1\nOld",
-                         "## 0.1.0-beta.1 — invalid\nWrong state"):
+                    self.assertEqual(release.versions(root), ("0.1.0", "0.1.0"))
+            for text in ("## Unreleased\nNo version", "## 0.0.1\nWrong version\n## 0.1.0\nOld",
+                         "## 0.1.0 — invalid\nWrong state"):
                 notes.write_text(text)
                 with self.subTest(text=text), self.assertRaises(ValueError):
                     release.versions(root)
