@@ -330,6 +330,32 @@ fn aligned_file_batches_use_one_ring_without_bounce_for_gaps_or_contiguous_range
     Ok(())
 }
 
+struct OneShotRing(Box<dyn Ring>);
+
+impl Ring for OneShotRing {
+    fn space(&mut self) -> usize {
+        self.0.space()
+    }
+    fn queued(&mut self) -> usize {
+        self.0.queued()
+    }
+    fn push(&mut self, entries: &[squeue::Entry]) -> io::Result<()> {
+        self.0.push(entries)
+    }
+    fn submit(&mut self, count: u32) -> io::Result<usize> {
+        self.0.submit(count)
+    }
+    fn peek(&mut self) -> io::Result<Option<(u64, i32)>> {
+        self.0.peek()
+    }
+    fn reap(&mut self, until: Instant) -> io::Result<(u64, i32)> {
+        self.0.reap(until)
+    }
+    fn batch_ready(&mut self, count: u32, until: Instant) -> bool {
+        self.0.batch_ready(count, until)
+    }
+}
+
 fn truncate_on_ring_creation(depth: u32) -> Result<Fixture> {
     let dir = std::env::temp_dir();
     let mut f = Fixture::new(
@@ -345,7 +371,7 @@ fn truncate_on_ring_creation(depth: u32) -> Result<Fixture> {
         create: Arc::new(move |n| {
             assert_eq!(n, depth);
             fs::OpenOptions::new().write(true).open(&path)?.set_len(3)?;
-            ring::create(n)
+            Ok(Box::new(OneShotRing(ring::create(n)?)))
         }),
     });
     Ok(f)

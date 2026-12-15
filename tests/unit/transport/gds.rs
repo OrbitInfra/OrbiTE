@@ -997,8 +997,8 @@ fn deferred_sweep_skips_permanent_destroy_and_reclaims_independent_work() -> Res
         (1, 0, 8)
     );
     assert_eq!(mock.destroys.load(Ordering::Acquire), 2);
-    assert!(stuck.read(0, &mut [0]).is_err());
-    healthy.read(0, &mut [0])?;
+    assert!(stuck.write(0, &[0]).is_err());
+    healthy.write(0, &[0])?;
     Ok(())
 }
 

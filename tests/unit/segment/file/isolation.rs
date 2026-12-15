@@ -171,6 +171,9 @@ fn exercise() -> Result<()> {
             b"file"
         }
     );
+    assert_eq!(live_rings()?, usize::from(has_ring && !has_gds));
+    engine.close_file_segment(&file, Duration::ZERO)?;
+    engine.close(Duration::from_secs(5))?;
     assert_eq!(live_rings()?, 0);
     #[cfg(feature = "io-uring")]
     if crate::transport::io_uring::tests::kernel() {
@@ -182,5 +185,5 @@ fn exercise() -> Result<()> {
         let _ring = ::io_uring::IoUring::new(1)?;
         assert_eq!(live_rings()?, 1);
     }
-    engine.close_file_segment(&file, Duration::ZERO)
+    Ok(())
 }

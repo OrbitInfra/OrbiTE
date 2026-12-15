@@ -35,7 +35,7 @@ fn host_vector(dir: &Path) -> Result<()> {
                 .open(&path)?
                 .set_len(7 + 63)?;
         }
-        ring::create(n)
+        Ok(Box::new(OneShotRing(ring::create(n)?)))
     });
     let image: Vec<u8> = (0..256).map(|i| (i * 31) as u8).collect();
     f.memory.write(0, &image)?;
@@ -175,7 +175,7 @@ fn vectored_padding_uses_private_scratch_and_counts_eof_inside_a_gap() -> Result
                     .open(&path)?
                     .set_len(5 + 7)?;
             }
-            ring::create(n)
+            Ok(Box::new(OneShotRing(ring::create(n)?)))
         });
         let a = f.memory.base_address();
         let req = TransferRequest::file_vectored(
