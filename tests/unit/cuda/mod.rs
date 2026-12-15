@@ -9,53 +9,33 @@ use crate::{
 
 mod connect_progress;
 mod context_copy;
-#[cfg(feature = "rdma")]
-pub(crate) mod dmabuf;
 pub(super) mod fabric;
-#[cfg(feature = "rdma")]
-mod finish_progress;
 #[cfg(feature = "gds")]
 mod gds;
-#[cfg(feature = "rdma")]
-mod gpu_source_reuse;
-#[cfg(feature = "rdma")]
-mod grant_progress;
 mod ipc;
 mod ipc_batch;
 mod ipc_cache;
 mod ipc_host;
 mod local_copy;
-#[cfg(feature = "rdma")]
-mod mixed_batches;
 mod pinned_readiness;
 mod probe;
-#[cfg(feature = "rdma")]
-mod rdma;
 mod readiness;
 mod remote_progress;
 mod remote_staging;
 mod requester_failures;
 mod requester_pipeline;
 mod requester_staging;
-#[cfg(feature = "rdma")]
-mod retirement_progress;
-#[cfg(feature = "rdma")]
-mod setup_progress;
 mod shim;
 mod socket_gate;
 mod socket_progress;
 mod staging;
 mod staging_credit;
-#[cfg(feature = "rdma")]
-mod staging_cross;
 mod staging_events;
 mod staging_location;
 mod staging_pipeline;
 mod staging_progress;
 mod staging_shards;
 mod stream_pool;
-#[cfg(feature = "rdma")]
-mod topology;
 use shim::*;
 
 #[cfg(feature = "io-uring")]

@@ -423,7 +423,7 @@ impl RailLease {
             Error::Backend {
                 operation: "RDMA work completion",
                 code,
-            } if *code == super::sys::FLUSHED as i32 => None,
+            } if *code == 5 => None,
             Error::Backend { .. } | Error::Unquiesced { .. } => Some(false),
             _ => None,
         }

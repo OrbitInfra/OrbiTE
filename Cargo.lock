@@ -183,13 +183,13 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "orbit-rdma"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "829c9a0747b3634455d0bbb6a906789c76aad7efb47bb2f3538812d2d15e967b"
+version = "0.4.0"
+source = "git+https://github.com/OrbitInfra/OrbitRDMA.git?rev=d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6#d2d1fa8b1f61ec8fc96e3f67b5abffb9ad55d4e6"
 dependencies = [
  "bindgen",
  "libc",
  "libloading",
+ "tokio",
 ]
 
 [[package]]

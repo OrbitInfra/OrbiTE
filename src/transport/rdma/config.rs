@@ -49,6 +49,24 @@ pub enum GpuDirectRegistration {
     Peermem,
 }
 
+/// Remote memory access security model for RDMA transfers.
+///
+/// `PersistentSlab` (default) registers persistent slab MRs once per active NIC
+/// with static remote keys for 0-RTT one-sided RDMA READ/WRITE, matching
+/// Mooncake TENT. `StrictWindow` isolates each transfer behind a single-use
+/// Type-2B memory window (`ibv_alloc_mw` + `BIND` + `INVALIDATE`).
+/// This enum is non-exhaustive; consumers must handle unknown variants.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum RdmaSecurityMode {
+    /// Persistent slab MR with static `rkey` and 0-RTT one-sided RDMA (default).
+    #[default]
+    PersistentSlab,
+    /// Per-transfer Type-2B memory window bind/invalidate for strict isolation.
+    StrictWindow,
+}
+
 /// Shared completion-queue progress policy. Polling is the default; both modes
 /// keep posted work owned until completion or a physical retirement receipt.
 /// This enum is non-exhaustive; consumers must handle unknown variants.
@@ -163,6 +181,8 @@ pub struct RdmaConfig {
     pub slot_rotation_interval: Duration,
     /// CQ progress strategy; defaults to Polling, fixed when the provider is installed.
     pub progress_mode: RdmaProgressMode,
+    /// Remote memory security model; defaults to 0-RTT PersistentSlab.
+    pub security_mode: RdmaSecurityMode,
     /// Transport workers and send/receive completion-queue pairs per context.
     /// Defaults to 1; range 1..=64. Each lane owns its posted work through drain.
     pub num_lanes: usize,
@@ -257,6 +277,7 @@ impl Default for RdmaConfig {
             shared_quota_shm_path: None,
             slot_rotation_interval: Duration::from_millis(2),
             progress_mode: RdmaProgressMode::Polling,
+            security_mode: RdmaSecurityMode::PersistentSlab,
             num_lanes: 1,
             service_level: 0,
             traffic_class: 0,

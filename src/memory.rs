@@ -983,22 +983,14 @@ impl RegisteredMemory {
         self.0.active.load(Ordering::Acquire)
     }
 
-    #[cfg(feature = "rdma")]
-    pub(crate) fn with_rdma_registration<T>(
+    #[cfg(all(feature = "cuda", feature = "rdma"))]
+    pub(crate) fn prepare_cuda_rdma_export(
         &self,
-        handles: &mut crate::transport::rdma::MemoryHandles,
         policy: crate::transport::rdma::GpuDirectRegistration,
-        verbs: &crate::transport::rdma::Verbs,
-        operation: impl FnOnce(&mut crate::transport::rdma::MemoryHandles) -> Result<T>,
-    ) -> Result<T> {
-        #[cfg(not(feature = "cuda"))]
-        let _ = (policy, verbs);
+    ) -> Result<crate::cuda::rdma::GpuRdmaExport> {
         match &self.0.allocation {
-            MemoryBacking::Host(_) => operation(handles),
-            #[cfg(feature = "cuda")]
-            MemoryBacking::Cuda(memory) => {
-                memory.with_rdma_registration(handles, policy, &verbs.gpu_registration, operation)
-            }
+            MemoryBacking::Host(_) => Err(Error::Unavailable("not a CUDA registration")),
+            MemoryBacking::Cuda(memory) => memory.prepare_rdma_export(policy),
         }
     }
 
@@ -1015,7 +1007,7 @@ impl RegisteredMemory {
 
     /// Acquire a shared read DMA lease (outbound WRITE/SEND reading from local memory).
     /// Multiple concurrent read leases and CPU reads share overlapping ranges without blocking.
-    #[cfg(any(feature = "io-uring", feature = "gds", all(native_dma_lease, test)))]
+    #[cfg(native_dma_lease)]
     pub(crate) fn dma_read_lease(&self, offset: usize, length: usize) -> Result<DmaLease> {
         self.dma_lease_mode(offset, length, false)
     }

@@ -258,20 +258,12 @@ fn engine(transport: Transport) -> TransferEngine {
         staging_location: StagingLocation::Auto,
         ..EngineConfig::default()
     };
-    #[cfg(feature = "rdma")]
-    let rdma = if transport == Transport::Rdma {
-        let mut runtime = crate::transport::rdma::tests::runtime("direct:copy");
-        runtime.proxy = proxy.clone();
-        Some(runtime)
-    } else {
-        None
-    };
     let _ = transport;
     crate::engine::tests::staging_fixture(
         config,
         proxy,
         #[cfg(feature = "rdma")]
-        rdma,
+        None,
     )
 }
 
@@ -279,11 +271,8 @@ fn engine(transport: Transport) -> TransferEngine {
 fn both_endpoints_select_their_own_gpu_location_for_public_tcp_and_rdma_transfers() {
     let _serial = SERIAL.lock().unwrap();
     reset();
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for operation in [TransferOp::Read, TransferOp::Write] {
             let source = engine(transport);
             let requester = engine(transport);

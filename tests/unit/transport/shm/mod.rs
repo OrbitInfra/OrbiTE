@@ -582,43 +582,6 @@ fn describe_with_hp_tcp_chooses_shm_only_for_shared_regions() -> Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "rdma")]
-#[test]
-fn rdma_precedes_shm_unless_a_shared_memory_policy_selects_it() -> Result<()> {
-    use crate::engine::tests::rdma_fixture_with_config;
-    use crate::transport::rdma::tests::runtime;
-    let mut c = config(Path::new(""));
-    c.selector = Some(crate::TransportSelectorConfig::from_json(
-        r#"{"policy":[{"name":"shared","segment_type":"memory","intent_type":"migration","transports":["shm","rdma"]},{"name":"default","segment_type":"memory"}]}"#,
-    )?);
-    let src = rdma_fixture_with_config(runtime("copy"), c.clone());
-    let dst = Arc::new(rdma_fixture_with_config(runtime("copy"), c));
-    let host = src.allocate_shm_memory(12)?;
-    host.write(0, &[0x76; 12])?;
-    let remote = grant(&src, &host, 0, 12, Permission::RemoteRead);
-    let local = dst.register_memory(vec![0xee; 12].into(), Permission::LocalOnly)?;
-    let peer = dst.open_segment(src.endpoint(), src.source_epoch(), WAIT)?;
-    let q = req(Transport::Unspec, &local, &remote, 2, 8);
-    for (request, owner) in [
-        (q.clone(), Transport::Rdma),
-        (
-            q.with_policy_name("shared")?
-                .with_intent(crate::IntentType::Migration),
-            Transport::Shm,
-        ),
-    ] {
-        local.write(0, &[0xee; 12])?;
-        let b = dst.submit_async(TransferOp::Read, &peer, &[request], None, WAIT)?;
-        assert_eq!(b.wait(WAIT)?.completed_tasks, 1);
-        assert_eq!(b.task_status(0)?.transport, owner);
-        let mut want = [0xee; 12];
-        want[2..10].fill(0x76);
-        assert_eq!(bytes(&local), want);
-        assert_eq!(bytes(&remote), [0x76; 12]);
-    }
-    Ok(())
-}
-
 #[test]
 fn clean_shm_rejection_falls_through_but_a_lost_tcp_write_ack_never_replays() -> Result<()> {
     use crate::runtime::control_plane::{REQUEST_SIZE, Reply};

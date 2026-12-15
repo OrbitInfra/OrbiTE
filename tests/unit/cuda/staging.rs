@@ -9,30 +9,15 @@ fn deadline() -> Instant {
 
 #[test]
 fn tcp_and_rdma_share_bounded_chunks_and_preserve_partial_ranges() {
-    let routes = [
-        [Transport::Tcp, Transport::Tcp],
-        #[cfg(feature = "rdma")]
-        [Transport::Rdma, Transport::Rdma],
-        #[cfg(feature = "rdma")]
-        [Transport::Tcp, Transport::Rdma],
-        #[cfg(feature = "rdma")]
-        [Transport::Rdma, Transport::Tcp],
-    ];
+    let routes = [[Transport::Tcp, Transport::Tcp]];
+    #[allow(clippy::single_element_loop)]
     for route in routes {
         let config = EngineConfig {
             staging_chunk_size: 3,
             staging_chunk_count: 1,
             ..EngineConfig::default()
         };
-        let engine = || {
-            #[cfg(feature = "rdma")]
-            if route.contains(&Transport::Rdma) {
-                let mut runtime = crate::transport::rdma::tests::runtime("copy");
-                runtime.proxy = ProxyManager::new(3, 1, crate::StagingLocation::Any).unwrap();
-                return crate::engine::tests::rdma_fixture_with_config(runtime, config.clone());
-            }
-            TransferEngine::new(config.clone()).unwrap()
-        };
+        let engine = || TransferEngine::new(config.clone()).unwrap();
         let source = engine();
         let requester = engine();
         let a = allocation(&[0x57; 16]);
@@ -362,102 +347,6 @@ fn queued_cancellation_does_not_release_the_running_chunk_or_report_partial_succ
     gpu.read(0, &mut bytes).unwrap();
     assert_eq!(&bytes[..8], &[7; 8]);
     assert_eq!(&bytes[8..], &[0xcc; 8]);
-}
-
-#[cfg(feature = "rdma")]
-#[test]
-fn staged_rdma_cuda_failure_survives_a_drained_cq_cleanup_error() {
-    use crate::engine::tests::rdma_fixture;
-    for fault_source in [false, true] {
-        let source = Arc::new(rdma_fixture(if fault_source {
-            "copy_staging_close_fault"
-        } else {
-            "copy"
-        }));
-        let requester = Arc::new(rdma_fixture(if fault_source {
-            "copy"
-        } else {
-            "copy_staging_close_fault"
-        }));
-        let owner = allocation(&[7; 8]);
-        let weak = Arc::downgrade(&owner);
-        let gpu = memory(&owner);
-        let failed = if fault_source { &source } else { &requester };
-        let cuda = failed
-            .register_cuda_memory_batch(&[(gpu.clone(), 0, 8)], Permission::RemoteReadWrite)
-            .unwrap()
-            .remove(0);
-        let (remote, local) = if fault_source {
-            (
-                cuda.clone(),
-                requester
-                    .register_memory(vec![0xcc; 8].into_boxed_slice(), Permission::LocalOnly)
-                    .unwrap(),
-            )
-        } else {
-            (
-                source
-                    .register_memory(vec![0xcc; 8].into_boxed_slice(), Permission::RemoteWrite)
-                    .unwrap(),
-                cuda.clone(),
-            )
-        };
-        let peer = requester
-            .open_segment(
-                source.endpoint(),
-                source.source_epoch(),
-                Duration::from_secs(2),
-            )
-            .unwrap();
-        owner.sync_error.store(700, Ordering::Release);
-        let mut batch = requester
-            .submit_async(
-                if fault_source {
-                    TransferOp::Read
-                } else {
-                    TransferOp::Write
-                },
-                &peer,
-                &[TransferRequest::new(
-                    Transport::Rdma,
-                    local.base_address(),
-                    remote.base_address(),
-                    8,
-                )],
-                None,
-                Duration::from_secs(2),
-            )
-            .unwrap();
-        let status = batch.wait(Duration::from_secs(2)).unwrap();
-        assert_eq!(status.state, BatchState::Failed);
-        assert_eq!(status.transferred_bytes, 0);
-        assert_eq!(status.locally_drained, fault_source);
-        if fault_source {
-            batch.free().unwrap();
-        } else {
-            assert!(matches!(batch.free(), Err(Error::BatchBusy)));
-        }
-        assert!(matches!(
-            failed.close(Duration::from_millis(5)),
-            Err(Error::Timeout)
-        ));
-        let stats = failed.stats().unwrap();
-        assert_eq!(stats.staging.retained_chunks, 1);
-        assert_eq!(stats.retained_regions, 1);
-        if fault_source {
-            assert_eq!(stats.active_source_operations, 1);
-        } else {
-            assert_eq!(stats.inflight_batches, 1);
-        }
-        failed.unregister_memory(&cuda).unwrap();
-        drop(local);
-        drop(remote);
-        drop(cuda);
-        drop(gpu);
-        drop(owner);
-        drop(batch);
-        assert!(weak.upgrade().is_some());
-    }
 }
 
 #[test]

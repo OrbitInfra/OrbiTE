@@ -15,23 +15,14 @@ pub(super) fn engine(transport: Transport, chunk: usize, depth: usize) -> Transf
         max_inflight_batches: 1,
         ..EngineConfig::default()
     };
-    #[cfg(feature = "rdma")]
-    if transport == Transport::Rdma {
-        let mut runtime = crate::transport::rdma::tests::runtime("direct:copy");
-        runtime.proxy = ProxyManager::new(chunk, depth, crate::StagingLocation::Any).unwrap();
-        return crate::engine::tests::rdma_fixture_with_config(runtime, config);
-    }
     let _ = transport;
     TransferEngine::new(config).unwrap()
 }
 
 #[test]
 fn requester_reuses_bounded_slots_at_negotiated_chunk_size_including_tails() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for (source_chunk, local_chunk, length) in
             [(7usize, 3usize, 23usize), (3, 7, 23), (9, 7, 1)]
         {

@@ -1,20 +1,20 @@
 //! CUDA registration consistency, range ownership and GPUDirect write visibility.
 
 use std::ops::Range;
+use std::path::Path;
 
 use super::*;
-use crate::transport::rdma::{GpuDirectRegistration, GpuRegistrationVerbs, MemoryHandles};
+use crate::transport::rdma::GpuDirectRegistration;
 
-/// A CUDA-exported descriptor, retained by the actual MR owner. Linux close
+/// A CUDA-exported dma-buf descriptor, retained by the actual MR owner. Linux close
 /// consumes the descriptor even on an error; never retry it.
 pub(crate) struct DmaBuf {
     pub(crate) fd: i32,
-    pub(crate) base: u64,
-    pub(crate) length: usize,
     context: Arc<Context>,
     closed: bool,
     failure: i32,
 }
+
 impl DmaBuf {
     pub(crate) fn close(&mut self) -> std::result::Result<(), (&'static str, i32)> {
         if !self.closed {
@@ -34,6 +34,7 @@ impl DmaBuf {
         }
     }
 }
+
 impl Drop for DmaBuf {
     fn drop(&mut self) {
         if let Err((operation, code)) = self.close() {
@@ -43,9 +44,27 @@ impl Drop for DmaBuf {
     }
 }
 
+/// Prepared native GPUDirect RDMA registration route for one CUDA registration.
+pub(crate) enum GpuRdmaExport {
+    /// Linux dma-buf export paired with `orbit_rdma::ProtectionDomain::register_dmabuf`.
+    Dmabuf {
+        dmabuf: DmaBuf,
+        iova: u64,
+        offset: u64,
+        length: usize,
+    },
+    /// Direct device pointer paired with `orbit_rdma::ProtectionDomain::register_raw` (peermem).
+    Peermem { address: u64, length: usize },
+}
+
 pub(super) enum Ordering {
     Device,
     Flush,
+}
+
+fn peermem_loaded() -> bool {
+    Path::new("/sys/module/nvidia_peermem").exists()
+        || Path::new("/sys/module/nv_peer_mem").exists()
 }
 
 impl DeviceAllocation {
@@ -59,22 +78,35 @@ impl DeviceAllocation {
             // SAFETY: The retained device belongs to the current context and ordered is a
             // writable C int.
             check("cuDeviceGetAttribute RDMA ordering", unsafe {
-                (context.driver.device_attribute)(&mut ordered,
+                (context.driver.device_attribute)(
+                    &mut ordered,
                     sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WRITES_ORDERING,
-                    context.device)
+                    context.device,
+                )
             })?;
-            let ordering = if ordered >= sys::CUGPUDirectRDMAWritesOrdering::CU_GPU_DIRECT_RDMA_WRITES_ORDERING_OWNER as i32 {
+            let ordering = if ordered
+                >= sys::CUGPUDirectRDMAWritesOrdering::CU_GPU_DIRECT_RDMA_WRITES_ORDERING_OWNER
+                    as i32
+            {
                 Ordering::Device
             } else {
                 let mut options = 0;
                 // SAFETY: The same live device is queried into a separate writable integer.
                 check("cuDeviceGetAttribute RDMA flush", unsafe {
-                    (context.driver.device_attribute)(&mut options,
+                    (context.driver.device_attribute)(
+                        &mut options,
                         sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_FLUSH_WRITES_OPTIONS,
-                        context.device)
+                        context.device,
+                    )
                 })?;
-                if options & sys::CUflushGPUDirectRDMAWritesOptions::CU_FLUSH_GPU_DIRECT_RDMA_WRITES_OPTION_HOST as i32 == 0 {
-                    return Err(Error::Unavailable("CUDA device cannot establish GPUDirect write visibility"));
+                if options
+                    & sys::CUflushGPUDirectRDMAWritesOptions::CU_FLUSH_GPU_DIRECT_RDMA_WRITES_OPTION_HOST
+                        as i32
+                    == 0
+                {
+                    return Err(Error::Unavailable(
+                        "CUDA device cannot establish GPUDirect write visibility",
+                    ));
                 }
                 Ordering::Flush
             };
@@ -82,8 +114,11 @@ impl DeviceAllocation {
             // SAFETY: The allocation owns this device address and SYNC_MEMOPS reads one
             // unsigned integer.
             check("cuPointerSetAttribute SYNC_MEMOPS", unsafe {
-                (context.driver.set_pointer_attribute)((&enabled as *const u32).cast(),
-                    PointerAttribute::CU_POINTER_ATTRIBUTE_SYNC_MEMOPS, self.address)
+                (context.driver.set_pointer_attribute)(
+                    (&enabled as *const u32).cast(),
+                    PointerAttribute::CU_POINTER_ATTRIBUTE_SYNC_MEMOPS,
+                    self.address,
+                )
             })?;
             Ok(ordering)
         })?;
@@ -93,13 +128,12 @@ impl DeviceAllocation {
 }
 
 impl CudaMemory {
-    pub(crate) fn with_rdma_registration<T>(
+    /// Prepare a CUDA registration for native GPUDirect RDMA registration via
+    /// `orbit_rdma::core::ProtectionDomain` (dma-buf or peermem).
+    pub(crate) fn prepare_rdma_export(
         &self,
-        handles: &mut MemoryHandles,
         policy: GpuDirectRegistration,
-        verbs: &GpuRegistrationVerbs,
-        operation: impl FnOnce(&mut MemoryHandles) -> Result<T>,
-    ) -> Result<T> {
+    ) -> Result<GpuRdmaExport> {
         let mut allocation = self
             .allocation
             .lock()
@@ -113,92 +147,99 @@ impl CudaMemory {
         allocation.prepare_rdma()?;
         let context = &allocation.context;
         context.current(|| {
-            // A cached parent MR already has a route and its own native lifetime.
-            if handles.mr.is_null() && handles.gpu_route == 0 {
-                let verb = (verbs.dmabuf)();
-                let mut supported = 0;
-                if policy != GpuDirectRegistration::Peermem && verb.is_some()
-                    && context.driver.dmabuf_export.is_some() {
-                    // SAFETY: live retained CUDA device and a writable attribute output.
-                    let rc = unsafe { (context.driver.device_attribute)(
-                        &mut supported, sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_DMA_BUF_SUPPORTED,
+            let mut supported = 0;
+            if policy != GpuDirectRegistration::Peermem && context.driver.dmabuf_export.is_some() {
+                // SAFETY: live retained CUDA device and a writable attribute output.
+                let rc = unsafe {
+                    (context.driver.device_attribute)(
+                        &mut supported,
+                        sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_DMA_BUF_SUPPORTED,
                         context.device,
-                    ) };
-                    match rc {
-                        SUCCESS => (),
-                        sys::CUresult::CUDA_ERROR_INVALID_VALUE | sys::CUresult::CUDA_ERROR_NOT_SUPPORTED => supported = 0,
-                        rc => check("cuDeviceGetAttribute DMA_BUF_SUPPORTED", rc)?,
-                    }
-                }
-                if supported != 0 && policy != GpuDirectRegistration::Peermem {
-                    let export = context.driver.dmabuf_export
-                        .ok_or(Error::Unavailable("CUDA dma-buf export symbol"))?;
-                    // SAFETY: sysconf has no pointer arguments and its result is checked.
-                    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-                    let page = usize::try_from(page).ok().filter(|p| p.is_power_of_two())
-                        .ok_or(Error::Unavailable("host page size for CUDA dma-buf"))?;
-                    let (base, size) = if let Some(mapping) = &allocation.fabric {
-                        (mapping.address, mapping.size)
-                    } else {
-                        let mut base = 0;
-                        let mut size = 0;
-                        // SAFETY: this allocation is retained; query its actual native extent.
-                        check("cuMemGetAddressRange dma-buf", unsafe {
-                            (context.driver.address_range)(&mut base, &mut size, allocation.address)
-                        })?;
-                        (base, size)
-                    };
-                    if base == 0 || size == 0 || base % page as u64 != 0  {
-                        return Err(Error::Unavailable("CUDA dma-buf allocation extent is not host-page aligned"));
-                    }
-                    let offset = usize::try_from(self.base_address().checked_sub(base).ok_or(Error::InvalidRange)?)
-                        .map_err(|_| Error::InvalidRange)?;
-                    checked_range(offset, self.len(), size)?;
-                    // Legacy allocations are exported in whole host pages, as in NCCL.
-                    // VMM mappings already cover whole allocation-granularity pages.
-                    let size = size.checked_add(page - 1).ok_or(Error::InvalidRange)? & !(page - 1);
-                    base.checked_add(size as u64).ok_or(Error::InvalidRange)?;
-                    // NCCL forces PCIe mapping only with a classified C2C/PCI path.
-                    // Without that topology evidence, retain CUDA's default mapping.
-                    let flags = 0;
-                    let mut fd = -1;
-                    // SAFETY: the containing native allocation is fully mapped, retained and
-                    // host-page aligned. The output is an owned Linux dma-buf descriptor.
-                    let rc = unsafe { export((&mut fd as *mut i32).cast(), base, size,
-                        sys::CUmemRangeHandleType::CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD, flags) };
-                    if fd >= 0 {
-                        handles.dmabuf = Some(DmaBuf { fd, base, length: size, context: context.clone(), closed: false, failure: 0 });
-                    }
-                    check("cuMemGetHandleForAddressRange dma-buf", rc)?;
-                    if handles.dmabuf.is_none() {
-                        return Err(Error::Backend { operation: "CUDA dma-buf returned no fd", code: libc::EBADF });
-                    }
-                    handles.dmabuf_verb = verb;
-                    handles.gpu_route = 1;
-                } else if policy != GpuDirectRegistration::Dmabuf && (verbs.peermem)() {
-                    handles.gpu_route = 2;
-                } else {
-                    return Err(Error::Unavailable("GPU Direct registration route unavailable: require CUDA dma-buf and ibv_reg_dmabuf_mr, or nvidia_peermem/nv_peer_mem"));
+                    )
+                };
+                match rc {
+                    SUCCESS => (),
+                    sys::CUresult::CUDA_ERROR_INVALID_VALUE
+                    | sys::CUresult::CUDA_ERROR_NOT_SUPPORTED => supported = 0,
+                    rc => check("cuDeviceGetAttribute DMA_BUF_SUPPORTED", rc)?,
                 }
             }
-            operation(handles)
+            if supported != 0 && policy != GpuDirectRegistration::Peermem {
+                let export = context
+                    .driver
+                    .dmabuf_export
+                    .ok_or(Error::Unavailable("CUDA dma-buf export symbol"))?;
+                // SAFETY: sysconf has no pointer arguments and its result is checked.
+                let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                let page = usize::try_from(page)
+                    .ok()
+                    .filter(|p| p.is_power_of_two())
+                    .ok_or(Error::Unavailable("host page size for CUDA dma-buf"))?;
+                let (base, size) = if let Some(mapping) = &allocation.fabric {
+                    (mapping.address, mapping.size)
+                } else {
+                    let mut base = 0;
+                    let mut size = 0;
+                    // SAFETY: this allocation is retained; query its actual native extent.
+                    check("cuMemGetAddressRange dma-buf", unsafe {
+                        (context.driver.address_range)(&mut base, &mut size, allocation.address)
+                    })?;
+                    (base, size)
+                };
+                if base == 0 || size == 0 || base % page as u64 != 0 {
+                    return Err(Error::Unavailable(
+                        "CUDA dma-buf allocation extent is not host-page aligned",
+                    ));
+                }
+                let offset = usize::try_from(
+                    self.base_address()
+                        .checked_sub(base)
+                        .ok_or(Error::InvalidRange)?,
+                )
+                .map_err(|_| Error::InvalidRange)?;
+                checked_range(offset, self.len(), size)?;
+                let size = size.checked_add(page - 1).ok_or(Error::InvalidRange)? & !(page - 1);
+                base.checked_add(size as u64).ok_or(Error::InvalidRange)?;
+                let mut fd = -1;
+                // SAFETY: the containing native allocation is fully mapped, retained and
+                // host-page aligned. The output is an owned Linux dma-buf descriptor.
+                let rc = unsafe {
+                    export(
+                        (&mut fd as *mut i32).cast(),
+                        base,
+                        size,
+                        sys::CUmemRangeHandleType::CU_MEM_RANGE_HANDLE_TYPE_DMA_BUF_FD,
+                        0,
+                    )
+                };
+                let dmabuf = (fd >= 0).then(|| DmaBuf {
+                    fd,
+                    context: context.clone(),
+                    closed: false,
+                    failure: 0,
+                });
+                check("cuMemGetHandleForAddressRange dma-buf", rc)?;
+                let dmabuf = dmabuf.ok_or(Error::Backend {
+                    operation: "CUDA dma-buf returned no fd",
+                    code: libc::EBADF,
+                })?;
+                return Ok(GpuRdmaExport::Dmabuf {
+                    dmabuf,
+                    iova: self.base_address(),
+                    offset: offset as u64,
+                    length: self.len(),
+                });
+            }
+            if policy != GpuDirectRegistration::Dmabuf && peermem_loaded() {
+                return Ok(GpuRdmaExport::Peermem {
+                    address: self.base_address(),
+                    length: self.len(),
+                });
+            }
+            Err(Error::Unavailable(
+                "GPU Direct registration route unavailable: require CUDA dma-buf or nvidia_peermem/nv_peer_mem",
+            ))
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_rdma_context<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
-        let mut allocation = self
-            .allocation
-            .lock()
-            .map_err(|_| Error::Internal("CUDA memory lock poisoned"))?;
-        if allocation.uncertain {
-            return Err(Error::Unquiesced {
-                operation: "CUDA prior DMA",
-                code: -1,
-            });
-        }
-        allocation.prepare_rdma()?;
-        allocation.context.current(operation)
     }
 
     pub(crate) fn acquire_dma(&self, range: Range<usize>) -> Result<()> {
@@ -235,7 +276,8 @@ impl CudaMemory {
             Some(Ordering::Flush) => check("cuFlushGPUDirectRDMAWrites", unsafe {
                 (context.driver.flush_rdma)(
                     sys::CUflushGPUDirectRDMAWritesTarget::CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TARGET_CURRENT_CTX,
-                    sys::CUflushGPUDirectRDMAWritesScope::CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TO_OWNER)
+                    sys::CUflushGPUDirectRDMAWritesScope::CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TO_OWNER,
+                )
             }),
             None => Err(Error::Internal("CUDA DMA lacks registration ordering")),
         });
