@@ -819,7 +819,11 @@ pub(crate) struct DmaLease {
     _shared_access: Option<crate::transport::shm::RangeLock>,
     _registration: RegisteredMemory,
     allocation: MemoryBacking,
-    #[cfg(any(feature = "io-uring", all(feature = "cuda", feature = "rdma")))]
+    #[cfg(any(
+        feature = "io-uring",
+        all(feature = "cuda", feature = "rdma"),
+        all(test, feature = "rdma")
+    ))]
     range: Range<usize>,
     host_lease_id: u64,
     address: std::num::NonZeroUsize,
@@ -839,7 +843,7 @@ impl DmaLease {
     pub(crate) fn address(&self) -> NonNull<u8> {
         NonNull::new(self.address.get() as *mut u8).expect("non-zero DMA lease address")
     }
-    #[cfg(feature = "io-uring")]
+    #[cfg(any(feature = "io-uring", all(test, feature = "rdma")))]
     pub(crate) fn len(&self) -> usize {
         self.range.len()
     }
@@ -974,6 +978,11 @@ impl RegisteredMemory {
         self.0.descriptor.permission
     }
 
+    #[cfg(all(test, feature = "rdma"))]
+    pub(crate) fn is_active(&self) -> bool {
+        self.0.active.load(Ordering::Acquire)
+    }
+
     #[cfg(all(feature = "cuda", feature = "rdma"))]
     pub(crate) fn prepare_cuda_rdma_export(
         &self,
@@ -1055,7 +1064,11 @@ impl RegisteredMemory {
             _shared_access: shared_access,
             _registration: self.clone(),
             allocation: self.0.allocation.clone(),
-            #[cfg(any(feature = "io-uring", all(feature = "cuda", feature = "rdma")))]
+            #[cfg(any(
+                feature = "io-uring",
+                all(feature = "cuda", feature = "rdma"),
+                all(test, feature = "rdma")
+            ))]
             range,
             host_lease_id,
             address,

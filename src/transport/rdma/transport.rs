@@ -123,7 +123,7 @@ impl RdmaTransport {
         #[cfg(feature = "cuda")] proxy: Arc<crate::runtime::proxy_manager::ProxyManager>,
     ) -> Result<Arc<Self>> {
         config.validate()?;
-        if let Err(orbit_rdma::Error::Load(_)) = orbit_rdma::inventory() {
+        if let Err(orbit_rdma::Error::Load(_)) = orbit_rdma::inventory::device_nodes() {
             return Err(Error::Unavailable("libibverbs.so.1 is unavailable"));
         }
         Ok(Arc::new(Self {

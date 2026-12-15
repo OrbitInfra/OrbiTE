@@ -29,8 +29,6 @@ fn fragmented_read_commits_only_the_full_payload_and_eof_preserves_guards() {
             shm: None,
             hp_cancel: None,
             #[cfg(feature = "rdma")]
-            priority: Default::default(),
-            #[cfg(feature = "rdma")]
             rdma_cancel: None,
             #[cfg(feature = "cuda")]
             remote_staging: false,
@@ -147,8 +145,6 @@ fn write_backpressure_retains_snapshot_and_registration_until_terminal_failure()
         #[cfg(target_os = "linux")]
         shm: None,
         hp_cancel: None,
-        #[cfg(feature = "rdma")]
-        priority: Default::default(),
         #[cfg(feature = "rdma")]
         rdma_cancel: None,
         #[cfg(feature = "cuda")]
