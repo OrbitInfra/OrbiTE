@@ -7,7 +7,7 @@ export RUST_TEST_THREADS
 RUST_TEST_THREADS=$(nproc)
 proxy=(source_session_ proxy_close_fences_new_pins proxy_first_pins_and_unpin
   source_destruction_joins_an_abandoned_delegate concurrent_first_stage_leases_charge_exactly_the_pool_capacity)
-test "$("$binary" "${proxy[@]}" --list | awk '/: test$/ {n++} END {print n+0}')" -eq 6
+test "$("$binary" "${proxy[@]}" --list | awk '/: test$/ {n++} END {print n+0}')" -eq 5
 test "$("$binary" 'cuda::tests::local_copy::selection::' --list | awk '/: test$/ {n++} END {print n+0}')" -eq 5
 filters=(cuda::tests::local_copy:: "${proxy[@]}" vectored_ r1c_ pipeline_failed_query_is_sticky_but_every_other_slot_is_drained
   abandoned_remote_delegate_releases_only_after_a_confirmed_event
