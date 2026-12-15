@@ -295,7 +295,7 @@ fn r1b_wildcard_prefers_the_mapped_peer_and_only_a_matching_flush_cancels_a_tria
     let flush = || {
         Err(Error::Backend {
             operation: "RDMA work completion",
-            code: super::super::sys::FLUSHED as i32,
+            code: 5, // IBV_WC_WR_FLUSH_ERR
         })
     };
     let (r, old) = rails.admit(PEER, &local, &remote, t).unwrap();

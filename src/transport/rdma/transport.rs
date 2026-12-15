@@ -378,7 +378,7 @@ impl RdmaTransport {
 
         let peer_key = PeerKey {
             endpoint: peer.endpoint(),
-            epoch: peer.epoch(),
+            epoch: peer.source_epoch(),
         };
         let mut inflight = Vec::with_capacity(count);
 
@@ -552,7 +552,7 @@ impl RdmaTransport {
         };
         let wire_req = Request {
             operation: control_op,
-            epoch: peer.epoch(),
+            epoch: peer.source_epoch(),
             region: request.remote.id(),
             offset: (request.remote_offset + slice_off) as u64,
             length: slice_len as u64,
@@ -615,7 +615,7 @@ impl RdmaTransport {
         io: &mut ControlChannel<'_>,
         _epoch: SourceEpoch,
         request: &Request,
-        memory: RegisteredMemory,
+        memory: &RegisteredMemory,
     ) -> Result<()> {
         let rt = self.ensure_runtime()?;
         let connect_req = ConnectRequest::read(io)?;
@@ -624,7 +624,7 @@ impl RdmaTransport {
         let nic: &Arc<NicContext> = &rt.state.devices[local_nic];
         let lane = rt.pick_lane(local_nic, connect_req.qp_index as usize)?;
 
-        let (mrs, _lkey, slab_rkey, base_addr) = self.ensure_local_mr(&rt, &memory, local_nic)?;
+        let (mrs, _lkey, slab_rkey, base_addr) = self.ensure_local_mr(&rt, memory, local_nic)?;
         let offset = usize::try_from(request.offset).map_err(|_| Error::InvalidRange)?;
         let length = usize::try_from(request.length).map_err(|_| Error::InvalidRange)?;
         crate::memory::checked_range(offset, length, memory.len())?;
@@ -762,7 +762,7 @@ impl RdmaTransport {
         memory: &RegisteredMemory,
         _width: usize,
     ) -> Result<Option<RdmaTransfer>> {
-        self.serve(io, epoch, request, memory.clone())?;
+        self.serve(io, epoch, request, memory)?;
         Ok(Some(RdmaTransfer {
             completion: None,
             is_source: true,
@@ -798,9 +798,9 @@ impl RdmaSetup {
             operation,
             peer_key: PeerKey {
                 endpoint: peer.endpoint(),
-                epoch: peer.epoch(),
+                epoch: peer.source_epoch(),
             },
-            peer_epoch: peer.epoch(),
+            peer_epoch: peer.source_epoch(),
             local: request.local.clone(),
             local_offset: request.local_offset,
             remote_region_id: request.remote.id(),

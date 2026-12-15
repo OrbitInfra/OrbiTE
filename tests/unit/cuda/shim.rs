@@ -34,7 +34,7 @@ impl std::ops::Deref for Pin {
 
 pub(super) struct Device {
     #[cfg(feature = "rdma")]
-    pub(super) dmabuf: Mutex<super::dmabuf::State>,
+    pub(super) dmabuf_supported: AtomicI32,
     pub(super) copy_gate: Mutex<Gate>,
     pub(super) event_gate: Mutex<
         Option<(
@@ -687,7 +687,7 @@ pub(super) fn driver() -> Arc<Driver> {
 pub(super) fn allocation(bytes: &[u8]) -> Arc<Device> {
     let device = Arc::new(Device {
         #[cfg(feature = "rdma")]
-        dmabuf: Mutex::default(),
+        dmabuf_supported: AtomicI32::new(1),
         copy_gate: Mutex::new(None),
         scratch: Default::default(),
         local_launches: Mutex::default(),
@@ -786,7 +786,7 @@ unsafe extern "C" fn device_attribute(
             device.rdma_flush_options.load(Ordering::Acquire)
         }
         sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_DMA_BUF_SUPPORTED => {
-            device.dmabuf.lock().unwrap().supported
+            device.dmabuf_supported.load(Ordering::Acquire)
         }
         _ => return Status::CUDA_ERROR_INVALID_VALUE,
     };

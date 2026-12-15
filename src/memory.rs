@@ -822,7 +822,7 @@ pub(crate) struct DmaLease {
     #[cfg(any(feature = "rdma", feature = "io-uring"))]
     range: Range<usize>,
     host_lease_id: u64,
-    address: NonNull<u8>,
+    address: std::num::NonZeroUsize,
 }
 
 #[cfg(native_dma_lease)]
@@ -841,7 +841,7 @@ impl DmaLease {
     }
 
     pub(crate) fn address(&self) -> NonNull<u8> {
-        self.address
+        NonNull::new(self.address.get() as *mut u8).expect("non-zero DMA lease address")
     }
     #[cfg(any(feature = "rdma", feature = "io-uring"))]
     pub(crate) fn len(&self) -> usize {
@@ -1021,9 +1021,10 @@ impl RegisteredMemory {
             .checked_add(offset)
             .ok_or(Error::InvalidRange)?;
         let range = checked_range(offset, length, self.0.allocation.len())?;
-        let address =
-            NonNull::new((self.0.allocation.base_address() + offset as u64) as usize as *mut u8)
-                .ok_or(Error::InvalidRange)?;
+        let address = std::num::NonZeroUsize::new(
+            (self.0.allocation.base_address() + offset as u64) as usize,
+        )
+        .ok_or(Error::InvalidRange)?;
         #[cfg(target_os = "linux")]
         let shared_access;
         let host_lease_id = match &self.0.allocation {

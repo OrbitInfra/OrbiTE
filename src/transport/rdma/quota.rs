@@ -5,7 +5,6 @@ use crate::{Error, MemoryLocation, Result, Topology, TopologyMemoryKind};
 
 mod allocation;
 mod bandwidth;
-pub(super) use allocation::DeviceAllocation;
 mod scheduling;
 pub(super) use bandwidth::DeviceInfo;
 pub use bandwidth::NicLoadStats;

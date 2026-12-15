@@ -27,7 +27,7 @@ mod quota;
 #[allow(dead_code)]
 mod rail_monitor;
 mod session;
-#[allow(dead_code)]
+#[allow(dead_code, unsafe_code)]
 mod shared_quota;
 mod slice;
 mod stats;

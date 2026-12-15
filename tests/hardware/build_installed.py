@@ -70,7 +70,13 @@ def build(root, output, toolchain, allow_dirty=False, consumer_kind="host"):
         manifest.update(source_commit=run('git-head', ['git', 'rev-parse', 'HEAD']).strip(),
                         dirty=bool(dirty), rustc=run('rustc', ['rustc', '-vV']),
                         cargo=run('cargo-version', ['cargo', '-V']))
-        package = ['cargo', 'package', '--locked', '--no-verify', '--features', ','.join(features)]
+        root_patches = tomllib.loads((root / 'Cargo.toml').read_text()).get('patch', {}).get('crates-io', {})
+        patch_args = []
+        for dep_name, spec in root_patches.items():
+            if isinstance(spec, dict) and 'git' in spec:
+                for k, v in spec.items():
+                    patch_args.extend(['--config', f'patch.crates-io.{dep_name}.{k}={json.dumps(v)}'])
+        package = ['cargo', 'package', '--locked', '--no-verify', '--features', ','.join(features), *patch_args]
         if allow_dirty:
             package.append('--allow-dirty')
         run('package', package)
@@ -234,7 +240,6 @@ def build(root, output, toolchain, allow_dirty=False, consumer_kind="host"):
             observer = output / 'libcuda_staging_observer.so'
             run('staging-observer-build', [*compiler, *flags, '-fPIC', '-shared', str(source), '-ldl', '-o', str(observer)])
             manifest.update(cuda_observer=str(observer), cuda_observer_sha256=digest(observer))
-        root_patches = tomllib.loads((root / 'Cargo.toml').read_text()).get('patch', {}).get('crates-io', {})
         patch_block = ''
         if root_patches:
             lines = ['[patch.crates-io]']

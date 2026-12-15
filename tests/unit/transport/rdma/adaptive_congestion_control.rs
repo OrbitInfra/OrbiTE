@@ -358,12 +358,8 @@ fn verbs_errors_classify_root_failures_and_ignore_topology_events() {
             })
         );
     }
-    for code in [
-        ffi::IBV_EVENT_PORT_ACTIVE,
-        ffi::IBV_EVENT_GID_CHANGE,
-        ffi::IBV_EVENT_LID_CHANGE,
-        ffi::IBV_EVENT_PKEY_CHANGE,
-    ] {
+    // Informational verbs async events: PORT_ACTIVE (9), LID_CHANGE (11), PKEY_CHANGE (13), GID_CHANGE (17).
+    for code in [9u32, 11, 13, 17] {
         assert_eq!(classify_async_event(code), None);
     }
 }

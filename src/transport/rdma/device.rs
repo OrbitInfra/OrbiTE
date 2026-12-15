@@ -29,10 +29,9 @@ impl NicContext {
     fn open(id: usize, mut route: RdmaAddress, config: &RdmaConfig) -> Result<Self> {
         let limits = Limits {
             regions: config.max_cached_mrs.max(64),
-            region_bytes: config.max_cached_mr_bytes.max(config.max_direct_bytes),
+            registered_bytes: config.max_cached_mr_bytes.max(config.max_direct_bytes),
             windows: config.max_grants.max(64),
             key_indices: config.max_window_key_indices,
-            shared_cqs: config.num_lanes.max(1) * 2,
             ..Limits::default()
         };
         let pd = ProtectionDomain::open(&route.device, route.port, route.gid_index, limits)
