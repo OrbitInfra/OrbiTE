@@ -86,6 +86,7 @@ pub use runtime::topology::{
 };
 #[cfg(not(unsupported_native_target))]
 pub use transport::{
+    backend::TransportCapabilities,
     hp_tcp::HpTcpConfig,
     mnnvl::{MnnvlConfig, MnnvlHandleType},
     shm::ShmConfig,

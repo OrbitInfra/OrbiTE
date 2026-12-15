@@ -94,7 +94,7 @@ impl IoUringTransport {
             if count != 0 && !staged {
                 *report = self
                     .start_host(operation, &requests[..count], requests.len(), deadline)?
-                    .finish(operation, progress);
+                    .finish(operation, progress, Some(self));
             }
             if report.failure.is_none() && count != requests.len() {
                 report.failure = Some(failure(count, Error::Cancelled, RemoteEffect::None));
@@ -129,7 +129,10 @@ impl IoUringTransport {
             iovecs.push(iov);
         }
         let size = u32::try_from(capacity).map_err(|_| Error::ResourceExhausted)?;
-        let mut ring = (self.create)(size)?;
+        let mut ring = match self.pool.take_ring(count) {
+            Some(ring) => ring,
+            None => (self.create)(size)?,
+        };
         if ring.space() < count {
             return Err(Error::ResourceExhausted);
         }
@@ -266,9 +269,10 @@ impl Submitted {
         mut self,
         operation: TransferOp,
         progress: Option<(&FileAttempts<'_>, usize)>,
+        transport: Option<&IoUringTransport>,
     ) -> std::result::Result<BatchReport, Self> {
         if self.drain.status.is_err() || self.drain.consumed == 0 {
-            return Ok(self.report(operation, progress));
+            return Ok(self.report(operation, progress, transport));
         }
         if self.drain.consumed > 1 {
             let until = (Instant::now() + SMALL_WAIT).min(self.deadline);
@@ -279,7 +283,7 @@ impl Submitted {
                 .ring
                 .batch_ready(self.drain.consumed as u32, until)
             {
-                Ok(self.finish(operation, progress))
+                Ok(self.finish(operation, progress, transport))
             } else {
                 Err(self)
             };
@@ -302,7 +306,7 @@ impl Submitted {
             {
                 self.drain.status = Err(-libc::EPROTO);
             }
-            return Ok(self.report(operation, progress));
+            return Ok(self.report(operation, progress, transport));
         }
         Err(self)
     }
@@ -330,6 +334,7 @@ impl Submitted {
         mut self,
         operation: TransferOp,
         progress: Option<(&FileAttempts<'_>, usize)>,
+        transport: Option<&IoUringTransport>,
     ) -> BatchReport {
         if self.drain.status.is_ok() {
             let live = &mut *self.live;
@@ -349,13 +354,14 @@ impl Submitted {
                 },
             );
         }
-        self.report(operation, progress)
+        self.report(operation, progress, transport)
     }
 
     fn report(
         self,
         operation: TransferOp,
         progress: Option<(&FileAttempts<'_>, usize)>,
+        transport: Option<&IoUringTransport>,
     ) -> BatchReport {
         let Self { live, drain, .. } = self;
         let mut report = BatchReport {
@@ -415,7 +421,14 @@ impl Submitted {
             ));
         }
         if report.locally_drained {
-            drop(ManuallyDrop::into_inner(live));
+            let mut batch = ManuallyDrop::into_inner(live);
+            drop(batch.tasks);
+            drop(batch.iovecs);
+            let can_recycle =
+                unsent.is_empty() && batch.ring.reusable() && batch.ring.queued() == 0;
+            if let Some(transport) = transport.filter(|_| can_recycle) {
+                transport.pool.recycle_ring(batch.ring);
+            }
         }
         // Otherwise the ring, pointed-to iovecs, exclusive loans, fds and bounce buffers
         // remain live. The shared submission owner also retains admission and file leases.

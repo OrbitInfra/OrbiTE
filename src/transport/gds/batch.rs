@@ -104,7 +104,11 @@ impl LiveBatch {
                     })
                 } else {
                     Ok(Loan::Host {
-                        _lease: memory.dma_lease(offset, length)?,
+                        _lease: if op == TransferOp::Write {
+                            memory.dma_read_lease(offset, length)?
+                        } else {
+                            memory.dma_lease(offset, length)?
+                        },
                     })
                 }
             })?;

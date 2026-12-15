@@ -17,6 +17,10 @@ pub(super) trait Ring: Send {
     fn batch_ready(&mut self, _count: u32, _until: Instant) -> bool {
         false
     }
+    // Whether a cleanly drained idle ring should be returned to the transport pool.
+    fn reusable(&self) -> bool {
+        false
+    }
 }
 
 pub(super) fn create(count: u32) -> io::Result<Box<dyn Ring>> {
@@ -32,6 +36,10 @@ impl Ring for IoUring {
     fn space(&mut self) -> usize {
         let sq = self.submission();
         sq.capacity() - sq.len()
+    }
+
+    fn reusable(&self) -> bool {
+        true
     }
 
     fn queued(&mut self) -> usize {
