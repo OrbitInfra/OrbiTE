@@ -580,53 +580,38 @@ checks its identity and verifies the absence of network/thread syscalls.
 
 ## RDMA resource owners
 
-OrbitRDMA owns the native ABI, device and port queries, protection domains, RC
-transitions, Linux GID inventory, per-PD key history, host MR/MW operations, async and CQ events, standard verbs dma-buf registration,
-mlx5-specific DevX keys and native destruction. OrbiTE retains CUDA export FDs and
-arbitrates loans across transports. A cached registration lends its native MR
-and registered IOVA together. Grant and local-key checks use this IOVA even
-when the verbs MR records the dma-buf file offset. It submits READ/WRITE and completion-message SEND/RECV
-through OrbitRDMA's `verbs::post`. The completion message uses one signaled,
-fenced work request and one scatter/gather entry. Only the progress lane polls
-its shared CQs, including for grants with private QPs. The lane uses `verbs::poll_batch` on its own CQs and dispatches the entire returned prefix. It matches both the non-repeating work namespace and the QPN.
-Once a lane fault fences a grant, a later SQ error in that poll still retires the
-identified work and increments the CQE error count. The caller observes the same
-first fault for that grant across native poll batch sizes. A failed RECV has
-no validated grant binding, so waiting grants on that lane can observe the
-receive error. OrbitRDMA's physical SQ ledger and per-slot RQ state retain every possibly accepted WR. A known prefix returns the unposted suffix to the lane immediately. Its per-PD named-key cursor records each proposed index and tag in the same history as host windows before a firmware call. OrbiTE applies bandwidth accounting and the grant/DONE protocol to the resulting receipts.
-A contradictory successful window bind or invalidation also retains its range
-until the QP drains. A missing, foreign or contradictory first-failure pointer retains every possible
-WR until completion or QP drain. Grants retain their actual registrations,
-cross-transport DMA loans and protocol authority. Reusable host grants use
-OrbitRDMA's external-CQ shared-window control. Unlike the frozen TENT owner,
-OrbiTE joins a plain SEND receipt with a byte-matched DONE before local
-invalidation. Its single CQ poller routes BIND and LOCAL_INV to the original
-grant. Each private bind-only MR survives until its MW has retired, protecting
-DMA that may already have resolved the key. Failed deregistration retains
-the backing and grant credits. The delayed-CQE and failed-MR controls exercise
-this boundary. [Shared host windows](installed-host.md#shared-host-windows)
+OrbitRDMA `0.4.0` owns the runtime verbs loader, device/port queries, protection
+domains, lock-free atomic resource budgets, Type-State RC QP transitions, Linux
+GID inventory, static slab MRs, Type-2B memory windows, standard `dma-buf`
+registration, `CqGroup` completion dispatch, and native teardown. OrbiTE builds
+directly on `orbit_rdma::core` through five concise modules:
 
-A source configured with
-`host_source_reuse = false` isolates each direct host grant using the same
-private-PD lifetime as a non-reused direct GPU grant. The installed host gate
-checks the creation and retirement of that PD after each guarded transfer.
-[Private host grants](installed-host.md#private-host-grants) · [OrbitRDMA](https://github.com/OrbitInfra/OrbitRDMA)
+- `device.rs` (`NicContext` / `DeviceState`): opens per-RNIC `ProtectionDomain`s,
+  applies custom topology/priority matrices via `Topology::load_from_config`,
+  and wires `DeviceSelector` and `RailMonitor`.
+- `mr_pool.rs` (`MrPool`): registers persistent per-RNIC `MemoryRegion`s
+  (`AccessFlags::SLAB_RW` in `PersistentSlab` mode, `LOCAL_WRITE | MW_BIND` in
+  `StrictWindow` mode) and GPUDirect `dma-buf` / peermem exports while retaining
+  `RegisteredMemory` and `DmaBuf` lifetimes inside the MR owner box.
+- `session.rs` (`SessionPool`): caches warm `(PeerKey, local_nic, remote_nic, qp_index)`
+  QPs and remote slab keys for 0-RTT transfers with strict per-peer (`close_peer`)
+  and single-QP (`invalidate_qp`) fault isolation.
+- `worker.rs` (`LaneHandle` / `run_worker`): single-thread-owned `CqGroup`
+  workers with consecutive same-QP WR batching and zero idle CPU usage.
+- `transport.rs` (`RdmaTransport`): orchestrates 0-RTT slab transfers, optional
+  Type-2B `StrictWindow` bind/invalidate, shared-read (`dma_read_lease`) /
+  exclusive-write (`dma_lease`) host loans, and multi-rail slicing.
 
-CUDA registration adds a deliberate extension to frozen TENT's XPU dma-buf
-exporter in `rdma/context.cpp`; TENT's NVIDIA availability check uses peermem.
-OrbiTE's `cuda/rdma.rs` resolves the immutable route policy and exports the
-allocation while restoring the exact caller context. All shared/private-PD and
-GPU reuse paths pass the same `sys/memory.rs` registration boundary. No export
-or registration error can fall through to pointer registration. The
-`dmabuf_export_or_registration_error_never_calls_the_pointer_registration`
-negative control includes an error after an fd was returned. Host registration
-is unchanged. The [route guide](rdma-cuda.md#gpu-direct-registration-routes)
-records NVIDIA/NCCL alignment, default mapping and fd lifetime contracts.
-Export flags remain zero without NCCL's C2C/PCI topology evidence;
-`dmabuf_pcie_flag_and_optional_cuda_symbol_follow_the_driver_contract` checks
-older and newer drivers. Peermem detects the same three version paths as NCCL;
-`dmabuf_peermem_version_paths_select_each_module_and_reject_directories_only`
-drives registration through each path and rejects directory-only fixtures.
+CUDA registration exports NVIDIA GPU allocations through `cuda/rdma.rs`
+(`GpuRdmaExport::{Dmabuf, Peermem}`), resolving the immutable route policy
+(`GpuDirectRegistration::{Auto, Dmabuf, Peermem}`) while restoring the exact
+caller CUDA context. `mr_pool.rs` hands `dmabuf` exports directly to
+`orbit_rdma::ProtectionDomain::register_dmabuf` and `peermem` exports to
+`register_raw`, retaining `RegisteredMemory` and `DmaBuf` inside the MR's owner
+box through deregistration. An export or registration error never falls back to
+host pointer registration. See the
+[route guide](rdma-cuda.md#gpu-direct-registration-routes) and
+[OrbitRDMA](https://github.com/OrbitInfra/OrbitRDMA).
 
 `dmabuf_unregister_and_close_timeout_keep_fds_until_the_real_invalidation`
 holds real control traffic at the verbs shim, checks private and reused GPU
@@ -934,8 +919,8 @@ or string work, preserving TENT's `CudaProbe → Topology → DeviceSelector` ch
 | --- | --- |
 | `quota/scheduling.rs::SchedulingParams`, `quota/bandwidth.rs::DeviceInfo` | Bandwidth policy, selection EWMA and busy-time meter (`setDeviceBandwidth`, `noteCompleted`, `maybeSampleTransmit`, `getNicLoadStats`) |
 | `quota/allocation.rs` | `buildCandidates`, `selectSinglePath`, `selectMultiPath` |
-| `orbit_rdma::provider::port`, `RdmaContext` | `recordPortSpeed`, `queryEffectiveSpeed`, `refreshPortAttributes` |
-| `workers/post_queue.rs`, `bw_arbitration.rs`, `promotion_policy.rs` | Priority tiers, `OrderByUrgency`, request promotion |
+| `orbit_rdma::inventory`, `device.rs::NicContext` | `recordPortSpeed`, `queryEffectiveSpeed`, `refreshPortAttributes` |
+| `worker.rs`, `session.rs` | Per-lane `CqGroup` WR coalescing and warm QP/slab session caching |
 | `shared_quota.rs::SharedSlotManager` | Mapped current priority slot and joined monotonic publisher; per-NIC leases remain in DeviceSelector |
 
 Physical grant release stays separate from payload sampling, and route identity

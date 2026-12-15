@@ -62,7 +62,7 @@ is an error. [Source and prerequisites](docs/getting-started.md#installed-quicks
 
 ## Status
 
-[Beta.1 was published November 12, 2026.](docs/releases.md) Current development includes the OrbitRDMA 0.3.0 provider. Linux CI covers the CPU paths above. Current GPU, RDMA and GDS profiles await hardware qualification. [Qualification records](docs/qualification.md)
+[Beta.1 was published November 12, 2026.](docs/releases.md) Current `main` runs on the **OrbitRDMA 0.4.0** zero-allocation core with default 0-RTT persistent slab MRs (`RdmaSecurityMode::PersistentSlab`), lock-free per-lane `CqGroup` workers, shared-read / exclusive-write range leases, bounded `io_uring` ring pooling, and a unified `TransportBackend` contract. Linux CI covers the CPU paths above. Current GPU, RDMA and GDS profiles await hardware qualification. [Qualification records](docs/qualification.md)
 APIs may break between betas; the 0.1.x API and wire freeze begins at 0.1.0.
 
 ## License

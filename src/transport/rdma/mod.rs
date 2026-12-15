@@ -11,16 +11,12 @@
 #[cfg(feature = "rdma-adaptive")]
 #[doc(hidden)]
 pub mod adaptive_congestion_control;
-#[allow(dead_code)]
-mod bw_arbitration;
 mod config;
 mod device;
 mod discovery;
 mod mr_pool;
 #[allow(dead_code)]
 mod path;
-#[allow(dead_code)]
-mod promotion_policy;
 mod protocol;
 #[allow(dead_code)]
 mod quota;
