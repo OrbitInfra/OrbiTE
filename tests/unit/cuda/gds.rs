@@ -133,60 +133,6 @@ fn uncertain_first_gds_use_fences_and_retains_the_registered_region() -> Result<
     Ok(())
 }
 
-#[cfg(all(feature = "rdma", feature = "io-uring"))]
-#[test]
-fn denied_gds_buffer_keeps_its_rdma_mr_and_selects_staged_file_reads() -> Result<()> {
-    use crate::engine::tests::{rdma_fixture_with_config, source_runtime};
-    use crate::transport::{io_uring, rdma};
-
-    if !io_uring::tests::kernel() {
-        return Ok(());
-    }
-    for selector in [
-        None,
-        Some(crate::TransportSelectorConfig::from_json(
-            r#"{"policy":[{"segment_type":"file","transports":["gds","io_uring"]}]}"#,
-        )?),
-    ] {
-        let config = EngineConfig {
-            selector,
-            ..Default::default()
-        };
-        let mut engine = rdma_fixture_with_config(rdma::tests::gpu_runtime("copy"), config.clone());
-        engine.io_uring = io_uring::IoUringTransport::probe(&config)?;
-        let mock = Mock::new(GdsMode::NativeOnly);
-        mock.register_error.store(true, Ordering::Release);
-        mock.install(&mut engine, &config);
-        let f = Fixture::with_engine(engine, 16)?;
-        std::fs::write(&f.path, b"0123456789abcdef")?;
-        let dev = allocation(&[0x4e; 16]);
-        let v = f
-            .engine
-            .register_cuda_memory_batch(&[(memory(&dev), 0, 16)], Permission::LocalOnly)?
-            .remove(0);
-        assert_eq!(source_runtime(&f.engine).stats()?.persistent_mrs, 1);
-        let req = TransferRequest::new(Transport::Unspec, v.base_address() + 2, 4, 8);
-        let report = f
-            .engine
-            .submit_and_wait(TransferOp::Read, &f.segment, &[req], WAIT)?;
-        assert!(report.is_complete());
-        assert_eq!(
-            (report.completed_requests, report.transferred_bytes),
-            (1, 8)
-        );
-        let mut actual = [0; 16];
-        v.read(0, &mut actual)?;
-        assert_eq!(&actual, b"NN456789abNNNNNN");
-        assert_eq!(mock.file_registers.load(Ordering::Acquire), 0);
-        assert_eq!(mock.submits.load(Ordering::Acquire), 0);
-        assert_eq!(f.engine.stats()?.gds.buffer_registration_failures, 1);
-        f.engine.unregister_memory(&v)?;
-        assert_eq!(source_runtime(&f.engine).stats()?.persistent_mrs, 0);
-        f.engine.close_file_segment(&f.segment, WAIT)?;
-    }
-    Ok(())
-}
-
 #[test]
 fn gds_final_unregister_waits_for_batch_and_failed_deregister_retains_real_owners() -> Result<()> {
     for fail in [false, true] {

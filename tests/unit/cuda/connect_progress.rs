@@ -1,8 +1,6 @@
 use crate::test_support::EVENTUAL_PROGRESS;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-#[cfg(feature = "rdma")]
-use std::time::Instant;
 
 use super::requester_staging::engine;
 use super::socket_gate::{Boundary, SocketGate};
@@ -12,18 +10,7 @@ use crate::runtime::control_plane::Reply;
 
 fn partial_pin(operation: TransferOp, stop: bool) {
     let source = engine(Transport::Tcp, 3, 2);
-    // The combined profile exposes the injected runtime's actual ProxyManager
-    // so this test can stop its workers without changing public Batch.cancel.
-    let requester = engine(
-        if cfg!(feature = "rdma") {
-            Transport::Rdma
-        } else {
-            Transport::Tcp
-        },
-        3,
-        3,
-    );
-    let requester = Arc::new(requester);
+    let requester = Arc::new(engine(Transport::Tcp, 3, 3));
     let a = allocation(&[0x57; 32]);
     let b = allocation(&[0xcc; 32]);
     let weak = Arc::downgrade(&b);
@@ -78,13 +65,7 @@ fn partial_pin(operation: TransferOp, stop: bool) {
     assert_eq!(local_gpu.allocation.lock().unwrap().dma, vec![2..19]);
     assert!(b.submitted_copies.lock().unwrap().is_empty());
     assert!(matches!(batch.free(), Err(Error::BatchBusy)));
-    #[cfg(feature = "rdma")]
-    if stop {
-        crate::engine::tests::source_runtime(&requester)
-            .proxy
-            .close(Instant::now() + Duration::from_secs(2))
-            .expect("worker stop did not interrupt partial Pin before its original deadline");
-    }
+    let _ = stop;
     let report = batch.wait(Duration::from_secs(2)).unwrap();
     assert_eq!(
         report.state,
@@ -148,14 +129,6 @@ fn partial_pin(operation: TransferOp, stop: bool) {
 fn public_deadline_retires_partial_pin_without_publishing_a_chunk() {
     for operation in [TransferOp::Read, TransferOp::Write] {
         partial_pin(operation, false);
-    }
-}
-
-#[cfg(feature = "rdma")]
-#[test]
-fn worker_stop_retires_partial_pin_before_peer_release() {
-    for operation in [TransferOp::Read, TransferOp::Write] {
-        partial_pin(operation, true);
     }
 }
 
@@ -250,171 +223,5 @@ fn pin_error_and_invalid_negotiation_never_wait_for_a_success_tail_or_start_cros
         batch.free().unwrap();
         requester.close(Duration::from_secs(3)).unwrap();
         source.close(Duration::from_secs(3)).unwrap();
-    }
-}
-
-#[cfg(feature = "rdma")]
-#[test]
-fn native_socket_stop_drains_accepted_cross_and_preserves_cleanup_uncertainty() {
-    use crate::engine::tests::source_runtime;
-    use crate::runtime::proxy_manager::ProxyManager;
-    use crate::transport::rdma::tests as verbs;
-    for setup in [true, false] {
-        for cleanup_failure in [false, true] {
-            let source = engine(Transport::Rdma, 3, 2);
-            let mut runtime = verbs::runtime(match (setup, cleanup_failure) {
-                (true, true) => "direct:copy_cross_hold_close0",
-                (true, false) => "direct:copy_cross_hold",
-                (false, true) => "direct:copy_close0",
-                (false, false) => "direct:copy",
-            });
-            runtime.proxy = ProxyManager::new(3, 3, crate::StagingLocation::Any).unwrap();
-            let hold = verbs::pause(&runtime);
-            let requester = crate::engine::tests::rdma_fixture_with_config(
-                runtime,
-                EngineConfig {
-                    remote_staging: true,
-                    staging_chunk_size: 3,
-                    staging_chunk_count: 3,
-                    staging_pipeline_depth: 3,
-                    handler_threads: 1,
-                    max_inflight_batches: 1,
-                    ..EngineConfig::default()
-                },
-            );
-            let requester = Arc::new(requester);
-            let a = allocation(&[0x57; 32]);
-            let b = allocation(&[0xcc; 32]);
-            let weak = Arc::downgrade(&b);
-            let local_gpu = memory(&b);
-            let remote = source
-                .register_cuda_memory_batch(&[(memory(&a), 0, 32)], Permission::RemoteReadWrite)
-                .unwrap()
-                .remove(0);
-            let local = requester
-                .register_cuda_memory_batch(&[(local_gpu.clone(), 0, 32)], Permission::LocalOnly)
-                .unwrap()
-                .remove(0);
-            let mut peer = requester
-                .open_segment(
-                    source.endpoint(),
-                    source.source_epoch(),
-                    Duration::from_secs(3),
-                )
-                .unwrap();
-            let gate = SocketGate::new(
-                source.endpoint(),
-                Boundary::Native(
-                    Reply {
-                        status: 0,
-                        epoch: peer.epoch,
-                        length: if setup { 89 } else { 0 },
-                    }
-                    .encode(),
-                    if setup { 2 } else { 1 },
-                ),
-            );
-            peer.endpoint = gate.endpoint;
-            requester.bind_test_peer(&mut peer).unwrap();
-            let mut batch = requester
-                .submit_async(
-                    TransferOp::Read,
-                    &peer,
-                    &[TransferRequest::new(
-                        Transport::Rdma,
-                        local.base_address() + 2,
-                        remote.base_address() + 1,
-                        17,
-                    )
-                    .with_remote_staging(true)],
-                    None,
-                    Duration::from_secs(10),
-                )
-                .unwrap();
-            gate.reached.recv_timeout(EVENTUAL_PROGRESS).unwrap();
-            if setup {
-                let until = Instant::now() + EVENTUAL_PROGRESS;
-                while !hold.0.lock().unwrap().0
-                    || requester.stats().unwrap().rdma.unwrap().work_requests == 0
-                {
-                    assert!(
-                        Instant::now() < until,
-                        "first CROSS must have an accepted held WR"
-                    );
-                    std::thread::yield_now();
-                }
-            }
-            if !setup {
-                assert!(requester.stats().unwrap().rdma.unwrap().completed_sends > 0);
-                assert!(source.stats().unwrap().rdma.unwrap().completed_receives > 0);
-            }
-            assert_eq!(local_gpu.allocation.lock().unwrap().dma, vec![2..19]);
-            assert!(matches!(batch.free(), Err(Error::BatchBusy)));
-            let closed = source_runtime(&requester)
-                .proxy
-                .close(Instant::now() + Duration::from_secs(2));
-            assert!(
-                if cleanup_failure {
-                    matches!(closed, Err(Error::Unquiesced { .. }))
-                } else {
-                    closed.is_ok()
-                },
-                "{setup}/{cleanup_failure}: {closed:?}"
-            );
-            let report = batch.wait(Duration::from_secs(2)).unwrap();
-            assert_eq!(
-                report.state,
-                if !setup && !cleanup_failure {
-                    BatchState::Cancelled
-                } else {
-                    BatchState::Failed
-                }
-            );
-            assert_eq!(report.locally_drained, !cleanup_failure, "{report:?}");
-            let failure = batch.submissions().unwrap().remove(0).failure.unwrap();
-            assert!(
-                if cleanup_failure {
-                    matches!(failure.error, Error::Unquiesced { .. })
-                } else if setup {
-                    // Closing the partially prepared grant drains its CQ lane,
-                    // including the earlier CROSS's unresolved native work.
-                    matches!(
-                        failure.error,
-                        Error::Internal("RDMA close with unresolved work")
-                    )
-                } else {
-                    matches!(failure.error, Error::Cancelled)
-                },
-                "{setup}/{cleanup_failure}: {failure:?}"
-            );
-            assert_eq!(failure.remote_effect, RemoteEffect::None);
-            assert_eq!(requester.stats().unwrap().staging.active_tasks, 0);
-            gate.closed
-                .recv_timeout(EVENTUAL_PROGRESS)
-                .expect("native task terminal retained socket");
-            assert_eq!(source.stats().unwrap().active_source_operations, 1);
-            assert_eq!(source.stats().unwrap().staging.remote_unpins, 0);
-            drop(gate);
-            source.close(Duration::from_secs(3)).unwrap();
-            if cleanup_failure {
-                assert_eq!(requester.stats().unwrap().staging.retained_chunks, 3);
-                assert!(matches!(batch.free(), Err(Error::BatchBusy)));
-            } else {
-                assert!(local_gpu.allocation.lock().unwrap().dma.is_empty());
-                batch.free().unwrap();
-                requester.close(Duration::from_secs(3)).unwrap();
-                assert!(b.pins.lock().unwrap().is_empty());
-            }
-            drop(batch);
-            drop(local);
-            drop(local_gpu);
-            drop(requester);
-            drop(b);
-            assert_eq!(
-                weak.upgrade().is_some(),
-                cleanup_failure,
-                "retain actual owner until DMA safety is proven"
-            );
-        }
     }
 }

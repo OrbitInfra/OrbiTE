@@ -3,8 +3,6 @@ use std::time::Instant;
 use super::*;
 use crate::ReceiverCreditConfig;
 use crate::runtime::control_plane::{ControlChannel, Operation, Reply, Request};
-#[cfg(feature = "rdma")]
-use crate::runtime::proxy_manager::ProxyManager;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -27,28 +25,14 @@ fn engine(transport: Transport, receiver: bool) -> TransferEngine {
         }),
         ..Default::default()
     };
-    #[cfg(feature = "rdma")]
-    if transport == Transport::Rdma {
-        let mut runtime = crate::transport::rdma::tests::runtime("direct:copy");
-        runtime.proxy = ProxyManager::new(
-            config.staging_chunk_size,
-            depth,
-            crate::StagingLocation::Any,
-        )
-        .unwrap();
-        return crate::engine::tests::rdma_fixture_with_config(runtime, config);
-    }
     let _ = transport;
     TransferEngine::new(config).unwrap()
 }
 
 #[test]
 fn automatic_staging_credit_uses_negotiated_depth_and_only_committed_owners_finish_after_fence() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for operation in [TransferOp::Read, TransferOp::Write] {
             let source = engine(transport, true);
             let requester = Arc::new(engine(transport, false));

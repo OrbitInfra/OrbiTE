@@ -1,13 +1,13 @@
 use std::net::Ipv6Addr;
 use std::path::Path;
 
-use super::{Descriptor, RdmaConfig, sys};
+use super::{Descriptor, RdmaConfig, map_rdma_error};
 use crate::platform::cpu_probe;
 use crate::runtime::topology::Topology;
 use crate::{Error, Result};
 
 pub(super) use orbit_rdma::Link as GidType;
-use orbit_rdma::provider::inventory;
+use orbit_rdma::inventory;
 
 /// Selected port address and observed link state; publication waits for native drain.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,17 +28,6 @@ pub(super) struct RdmaAddress {
 }
 
 impl RdmaAddress {
-    pub(super) fn same_route(&self, other: &Self) -> bool {
-        self.device == other.device
-            && self.port == other.port
-            && self.active == other.active
-            && self.gid_index == other.gid_index
-            && self.gid_type == other.gid_type
-            && self.net_device == other.net_device
-            && self.net_device_index == other.net_device_index
-            && self.descriptor == other.descriptor
-    }
-
     pub(super) fn publish(&self, topology: &mut Topology) -> Result<()> {
         let nic = topology
             .nic_list
@@ -99,7 +88,7 @@ pub(super) fn permitted(config: &RdmaConfig, device: &str) -> bool {
 }
 
 pub(super) fn discover(config: &RdmaConfig) -> Result<(Topology, Vec<RdmaAddress>)> {
-    let devices = sys::devices()?;
+    let devices = inventory::device_nodes().map_err(map_rdma_error)?;
     let (topology, routes) = discover_at(config, Path::new("/sys"), Path::new("/dev"), &devices)?;
     #[cfg(feature = "cuda")]
     let topology = {

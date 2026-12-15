@@ -1126,13 +1126,6 @@ fn dropping_async_handle_retains_engine_allocator_and_capacity_until_worker_exit
     assert_eq!(fixture.drops.load(Ordering::SeqCst), 1);
 }
 
-#[cfg(feature = "rdma")]
-pub(crate) fn read_request(channel: &mut ControlChannel<'_>) -> Request {
-    let mut bytes = [0; REQUEST_SIZE];
-    channel.read_exact(&mut bytes).unwrap();
-    Request::decode(&bytes).unwrap()
-}
-
 #[test]
 fn notify_ack_requires_a_registered_accepting_callback_and_well_formed_body() {
     let engine = TransferEngine::new(EngineConfig::default()).unwrap();

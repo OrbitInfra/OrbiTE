@@ -313,8 +313,6 @@ pub(crate) struct PreparedTransfer {
     pub(crate) shm: Option<Arc<crate::transport::shm::Lease>>,
     pub(crate) hp_cancel: Option<tokio::sync::watch::Sender<bool>>,
     #[cfg(feature = "rdma")]
-    pub(crate) priority: Priority,
-    #[cfg(feature = "rdma")]
     pub(crate) rdma_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     #[cfg(feature = "cuda")]
     pub(crate) remote_staging: bool,

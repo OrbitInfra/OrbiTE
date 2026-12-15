@@ -115,7 +115,7 @@ impl QpLayout {
         !self.pools.is_empty()
     }
 
-    #[cfg(any(feature = "rdma", test))]
+    #[cfg(test)]
     pub(crate) fn pool_at(&self, index: usize) -> Option<&QpPool> {
         self.pools
             .iter()

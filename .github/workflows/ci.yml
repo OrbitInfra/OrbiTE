@@ -268,6 +268,10 @@ jobs:
           consumer="$RUNNER_TEMP/shared-cudarc"
           cargo new --lib --vcs none "$consumer"
           printf 'orbite = { path = "%s", features = ["cuda"] }\n' "${library[0]}" >> "$consumer/Cargo.toml"
+          if [ -f "${library[0]}/.cargo/config.toml" ]; then
+            mkdir -p "$consumer/.cargo"
+            cp "${library[0]}/.cargo/config.toml" "$consumer/.cargo/config.toml"
+          fi
           cp tests/reference/raw_stream.rs "$consumer/src/lib.rs"
           cd "$consumer"
           cp "${library[0]}/Cargo.lock" Cargo.lock
@@ -422,7 +426,17 @@ jobs:
         run: python3 -B -m unittest discover -s tests/hardware -p 'test_*.py'
       - name: Package
         if: env.ORBITE_EXTENDED == 'true' || matrix.features == '' || matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive'
-        run: cargo publish --dry-run --locked --features "$ORBITE_FEATURES"
+        run: |
+          mapfile -t patch_args < <(python3 -c '
+          import json, tomllib
+          patches = tomllib.load(open("Cargo.toml", "rb")).get("patch", {}).get("crates-io", {})
+          for dep, spec in patches.items():
+              if isinstance(spec, dict) and "git" in spec:
+                  for k, v in spec.items():
+                      print("--config")
+                      print(f"patch.crates-io.{dep}.{k}={json.dumps(v)}")
+          ')
+          cargo publish --dry-run --locked --features "$ORBITE_FEATURES" "${patch_args[@]}"
       - name: Stress submit rejection and per-owner failover accounting
         if: env.ORBITE_EXTENDED == 'true' && (matrix.features == 'rdma,cuda,io-uring,gds,metrics,rdma-adaptive')
         run: |

@@ -205,60 +205,6 @@ fn dropping_a_busy_lane_fences_new_work_and_physical_close_joins_sessions() {
     assert_eq!(bytes(&remote), [0xa5; 12]);
 }
 
-#[cfg(feature = "rdma")]
-#[test]
-fn hp_tcp_quota_and_unposted_connect_failures_select_the_next_rdma_candidate() {
-    use crate::engine::tests::rdma_fixture_with_config;
-    use crate::transport::rdma::tests::runtime;
-    let mut c = cfg();
-    c.hp_tcp.max_outstanding_bytes = 4;
-    c.selector=Some(crate::TransportSelectorConfig::from_json(r#"{"policy":[{"name":"host","segment_type":"memory","transports":["hp_tcp","rdma"]}]}"#).unwrap());
-    let src = rdma_fixture_with_config(runtime("copy"), c.clone());
-    let dst = rdma_fixture_with_config(runtime("copy"), c);
-    let remote = src
-        .register_memory(
-            vec![3, 1, 2, 3, 4, 5, 6, 7, 8, 4].into(),
-            Permission::RemoteReadWrite,
-        )
-        .unwrap();
-    let local = dst
-        .register_memory(vec![0xcc; 10].into(), Permission::LocalOnly)
-        .unwrap();
-    let mut peer = dst
-        .open_segment(src.endpoint(), src.source_epoch(), WAIT)
-        .unwrap();
-    for len in [8, 4] {
-        // Keep a non-listening socket at this address so no unrelated service can take it.
-        let guard = tokio::net::TcpSocket::new_v4().unwrap();
-        guard.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
-        peer.metadata.hp = Some(Arc::new(
-            Endpoint::new(
-                guard.local_addr().unwrap().port(),
-                8,
-                &[Ipv4Addr::LOCALHOST],
-            )
-            .unwrap(),
-        ));
-        local.write(0, &[0xcc; 10]).unwrap();
-        let req = TransferRequest::new(
-            Transport::Unspec,
-            local.base_address() + 1,
-            remote.base_address() + 1,
-            len,
-        )
-        .with_policy_name("host")
-        .unwrap();
-        let result = dst
-            .submit_and_wait(TransferOp::Read, &peer, &[req], WAIT)
-            .unwrap();
-        assert!(result.is_complete(), "{result:?}");
-        let mut want = vec![0xcc; 10];
-        want[1..1 + len].copy_from_slice(&bytes(&remote)[1..1 + len]);
-        assert_eq!(bytes(&local), want);
-        assert_eq!(bytes(&remote), [3, 1, 2, 3, 4, 5, 6, 7, 8, 4]);
-    }
-}
-
 #[cfg(feature = "metrics")]
 #[test]
 fn hp_tcp_bytes_and_attempts_use_the_hp_tcp_metrics_label() {

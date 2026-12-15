@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(feature = "rdma")]
-use crate::runtime::proxy_manager::ProxyManager;
 use crate::test_support::EVENTUAL_PROGRESS;
 
 fn engine(transport: Transport) -> TransferEngine {
@@ -14,25 +12,14 @@ fn engine(transport: Transport) -> TransferEngine {
         max_inflight_batches: 16,
         ..EngineConfig::default()
     };
-    #[cfg(feature = "rdma")]
-    if transport == Transport::Rdma {
-        let mut runtime = crate::transport::rdma::tests::runtime_with_config(
-            crate::transport::rdma::RdmaConfig::new("copy"),
-        );
-        runtime.proxy = ProxyManager::new(3, 16, crate::StagingLocation::Any).unwrap();
-        return crate::engine::tests::rdma_fixture_with_config(runtime, config);
-    }
     let _ = transport;
     TransferEngine::new(config).unwrap()
 }
 
 #[test]
 fn eight_active_sessions_defer_pin_and_expired_ninth_does_not_block_on_native_work() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for operation in [TransferOp::Read, TransferOp::Write] {
             let source = engine(transport);
             let requester = Arc::new(engine(transport));

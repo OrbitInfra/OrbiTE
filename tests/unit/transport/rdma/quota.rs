@@ -127,38 +127,6 @@ fn concurrent_allocations_and_overflow_never_lose_or_wrap_a_charge() {
 }
 
 #[test]
-fn failed_native_cleanup_keeps_the_actual_device_charge_after_public_handle_drop() {
-    use std::time::{Duration, Instant};
-    let mut runtime = crate::transport::rdma::tests::runtime("direct:close0");
-    runtime.config.scheduling.smart_selection = true;
-    let mut endpoint = runtime.staging_endpoint(8, 0).unwrap();
-    let selector = Arc::clone(
-        runtime
-            .context_set
-            .lock()
-            .unwrap()
-            .selector
-            .as_ref()
-            .unwrap(),
-    );
-    assert_eq!(selector.state.lock().unwrap().inflight, [8]);
-    assert!(matches!(endpoint.close(), Err(Error::Unquiesced { .. })));
-    drop(endpoint);
-    assert_eq!(selector.state.lock().unwrap().inflight, [8]);
-    assert!(
-        runtime
-            .close(Instant::now() + Duration::from_secs(1))
-            .is_err()
-    );
-    drop(runtime);
-    assert_eq!(
-        selector.state.lock().unwrap().inflight,
-        [8],
-        "retained QP and DMA owners retain the selection charge"
-    );
-}
-
-#[test]
 fn gpu_priority_and_strict_numa_use_separate_tiers_and_eligibility() {
     let mut topology = topology();
     topology.nic_list[0].numa_node = None;

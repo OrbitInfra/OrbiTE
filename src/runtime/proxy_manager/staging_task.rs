@@ -523,8 +523,6 @@ impl<'a> StagingTask<'a> {
             shm: None,
             hp_cancel: None,
             #[cfg(feature = "rdma")]
-            priority: self.request.priority,
-            #[cfg(feature = "rdma")]
             rdma_cancel: None,
             #[cfg(feature = "cuda")]
             remote_staging: false,

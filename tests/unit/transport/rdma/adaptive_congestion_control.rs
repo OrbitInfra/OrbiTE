@@ -310,20 +310,21 @@ fn concurrent_oversize_reservations_and_epoch_resets_are_bounded() {
 
 #[test]
 fn verbs_errors_classify_root_failures_and_ignore_topology_events() {
-    use crate::transport::rdma::sys::ffi;
+    use crate::transport::rdma::adaptive_congestion_control::classification::{
+        async_event, wc_status,
+    };
     use FailureScope::*;
     use Outcome::*;
-    use ffi::*;
     for (code, outcome, scope, root) in [
-        (IBV_WC_SUCCESS, Success, Operation, false),
-        (IBV_WC_RNR_RETRY_EXC_ERR, ReceiverPressure, Qp, true),
-        (IBV_WC_RETRY_EXC_ERR, RouteTimeout, Qp, true),
-        (IBV_WC_RESP_TIMEOUT_ERR, RouteTimeout, Qp, true),
-        (IBV_WC_LOC_PROT_ERR, LocalConfiguration, Operation, true),
-        (IBV_WC_LOC_QP_OP_ERR, LocalConfiguration, Qp, true),
-        (IBV_WC_REM_ACCESS_ERR, RemoteMetadata, Operation, true),
-        (IBV_WC_WR_FLUSH_ERR, DerivedFlush, Qp, false),
-        (IBV_WC_GENERAL_ERR, Fatal, Qp, true),
+        (wc_status::SUCCESS, Success, Operation, false),
+        (wc_status::RNR_RETRY_EXC_ERR, ReceiverPressure, Qp, true),
+        (wc_status::RETRY_EXC_ERR, RouteTimeout, Qp, true),
+        (wc_status::RESP_TIMEOUT_ERR, RouteTimeout, Qp, true),
+        (wc_status::LOC_PROT_ERR, LocalConfiguration, Operation, true),
+        (wc_status::LOC_QP_OP_ERR, LocalConfiguration, Qp, true),
+        (wc_status::REM_ACCESS_ERR, RemoteMetadata, Operation, true),
+        (wc_status::WR_FLUSH_ERR, DerivedFlush, Qp, false),
+        (19, Fatal, Qp, true),
         (u32::MAX, Fatal, Qp, true),
     ] {
         assert_eq!(
@@ -337,15 +338,15 @@ fn verbs_errors_classify_root_failures_and_ignore_topology_events() {
         );
     }
     for (code, scope) in [
-        (ffi::IBV_EVENT_QP_FATAL, Qp),
-        (ffi::IBV_EVENT_QP_REQ_ERR, Qp),
-        (ffi::IBV_EVENT_QP_ACCESS_ERR, Qp),
-        (ffi::IBV_EVENT_WQ_FATAL, Qp),
-        (ffi::IBV_EVENT_SRQ_ERR, Qp),
-        (ffi::IBV_EVENT_CQ_ERR, Cq),
-        (ffi::IBV_EVENT_PATH_MIG_ERR, Route),
-        (ffi::IBV_EVENT_PORT_ERR, Port),
-        (ffi::IBV_EVENT_DEVICE_FATAL, Device),
+        (async_event::QP_FATAL, Qp),
+        (async_event::QP_REQ_ERR, Qp),
+        (async_event::QP_ACCESS_ERR, Qp),
+        (async_event::WQ_FATAL, Qp),
+        (async_event::SRQ_ERR, Qp),
+        (async_event::CQ_ERR, Cq),
+        (async_event::PATH_MIG_ERR, Route),
+        (async_event::PORT_ERR, Port),
+        (async_event::DEVICE_FATAL, Device),
     ] {
         assert_eq!(
             classify_async_event(code),
@@ -357,12 +358,8 @@ fn verbs_errors_classify_root_failures_and_ignore_topology_events() {
             })
         );
     }
-    for code in [
-        ffi::IBV_EVENT_PORT_ACTIVE,
-        ffi::IBV_EVENT_GID_CHANGE,
-        ffi::IBV_EVENT_LID_CHANGE,
-        ffi::IBV_EVENT_PKEY_CHANGE,
-    ] {
+    // Informational verbs async events: PORT_ACTIVE (9), LID_CHANGE (11), PKEY_CHANGE (13), GID_CHANGE (17).
+    for code in [9u32, 11, 13, 17] {
         assert_eq!(classify_async_event(code), None);
     }
 }

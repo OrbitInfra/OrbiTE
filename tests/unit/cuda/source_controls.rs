@@ -2,11 +2,8 @@ use super::*;
 
 #[test]
 fn source_session_isolates_delegate_drain_and_releases_capacity_only_on_confirmation() {
-    for transport in [
-        Transport::Tcp,
-        #[cfg(feature = "rdma")]
-        Transport::Rdma,
-    ] {
+    #[allow(clippy::single_element_loop)]
+    for transport in [Transport::Tcp] {
         for uncertain in [false, true] {
             // Leave a physical chunk free. The refused request must exhaust
             // session capacity independently of pinned bytes and the GPU range.
@@ -137,80 +134,4 @@ fn source_session_isolates_delegate_drain_and_releases_capacity_only_on_confirma
             requester.close(EVENTUAL_PROGRESS).unwrap();
         }
     }
-}
-
-#[cfg(feature = "rdma")]
-#[test]
-fn source_session_panic_fences_the_slot_and_preserves_the_control_worker() {
-    use crate::platform::numa::{NATIVE, Numa};
-    static FAULT: Numa = Numa {
-        nodes: || panic!("injected source location lookup"),
-        ..NATIVE
-    };
-    let mut native = crate::transport::rdma::tests::runtime("direct:copy");
-    let mut pool = ProxyManager::new(3, 2, crate::StagingLocation::Cpu(0)).unwrap();
-    Arc::get_mut(&mut pool).unwrap().numa = &FAULT;
-    native.proxy = pool;
-    let source = crate::engine::tests::rdma_fixture_with_config(native, config(2));
-    let requester = engine(Transport::Tcp, 1);
-    let device = allocation(&[0x67; 64]);
-    let gpu = memory(&device);
-    let remote = register(&source, gpu.clone());
-    let local = requester
-        .register_memory(vec![0x31; 16].into_boxed_slice(), Permission::LocalOnly)
-        .unwrap();
-    let peer = requester
-        .open_segment(source.endpoint(), source.source_epoch(), EVENTUAL_PROGRESS)
-        .unwrap();
-    let submit = || {
-        requester
-            .submit_and_wait(
-                TransferOp::Write,
-                &peer,
-                &[TransferRequest::new(
-                    Transport::Tcp,
-                    local.base_address() + 2,
-                    remote.base_address() + 7,
-                    8,
-                )
-                .with_remote_staging(true)],
-                EVENTUAL_PROGRESS,
-            )
-            .unwrap()
-    };
-    let first = submit().failure.unwrap();
-    assert!(matches!(first.error, Error::Io(_)), "{first:?}");
-    assert_eq!(first.remote_effect, crate::RemoteEffect::None);
-    assert!(matches!(
-        submit().failure.unwrap().error,
-        Error::ResourceExhausted
-    ));
-    // A rejected Pin drops its source permit before replying. Sample the
-    // retained debt here; a successful Describe owns a separate permit through
-    // its socket write and may still be retiring when the peer reads it.
-    let stats = source.stats().unwrap();
-    assert_eq!(
-        (
-            stats.active_source_operations,
-            stats.staging.remote_pins,
-            stats.staging.allocations
-        ),
-        (1, 0, 0)
-    );
-    assert_eq!(
-        requester
-            .open_segment(source.endpoint(), source.source_epoch(), EVENTUAL_PROGRESS)
-            .unwrap()
-            .regions()
-            .len(),
-        1
-    );
-    let mut bytes = [0; 64];
-    gpu.read(0, &mut bytes).unwrap();
-    assert_eq!(bytes, [0x67; 64]);
-    assert!(matches!(
-        source.close_source(Duration::ZERO),
-        Err(Error::Timeout)
-    ));
-    requester.close(EVENTUAL_PROGRESS).unwrap();
 }

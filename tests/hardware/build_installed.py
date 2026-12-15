@@ -70,7 +70,13 @@ def build(root, output, toolchain, allow_dirty=False, consumer_kind="host"):
         manifest.update(source_commit=run('git-head', ['git', 'rev-parse', 'HEAD']).strip(),
                         dirty=bool(dirty), rustc=run('rustc', ['rustc', '-vV']),
                         cargo=run('cargo-version', ['cargo', '-V']))
-        package = ['cargo', 'package', '--locked', '--no-verify', '--features', ','.join(features)]
+        root_patches = tomllib.loads((root / 'Cargo.toml').read_text()).get('patch', {}).get('crates-io', {})
+        patch_args = []
+        for dep_name, spec in root_patches.items():
+            if isinstance(spec, dict) and 'git' in spec:
+                for k, v in spec.items():
+                    patch_args.extend(['--config', f'patch.crates-io.{dep_name}.{k}={json.dumps(v)}'])
+        package = ['cargo', 'package', '--locked', '--no-verify', '--features', ','.join(features), *patch_args]
         if allow_dirty:
             package.append('--allow-dirty')
         run('package', package)
@@ -107,8 +113,13 @@ def build(root, output, toolchain, allow_dirty=False, consumer_kind="host"):
             # Maturin's metadata pass does not forward --config on every
             # supported release; use Cargo's immutable per-project config.
             (project / '.cargo').mkdir()
-            (project / '.cargo/config.toml').write_text(
-                '[patch.crates-io]\norbite = { path = ' + json.dumps(str(library)) + ' }\n')
+            patch_lines = ['[patch.crates-io]', 'orbite = { path = ' + json.dumps(str(library)) + ' }']
+            root_patches = tomllib.loads((root / 'Cargo.toml').read_text()).get('patch', {}).get('crates-io', {})
+            for dep_name, spec in root_patches.items():
+                if isinstance(spec, dict) and 'git' in spec:
+                    entry = ', '.join(f'{k} = {json.dumps(v)}' for k, v in spec.items())
+                    patch_lines.append(f'{dep_name} = {{ {entry} }}')
+            (project / '.cargo/config.toml').write_text('\n'.join(patch_lines) + '\n')
             wheels = output / 'wheels'
             run('wheel', [sys.executable, '-m', 'maturin', 'build', '--locked', '--release',
                           '--interpreter', sys.executable, '--features', 'pyo3/extension-module,cuda',
@@ -229,6 +240,17 @@ def build(root, output, toolchain, allow_dirty=False, consumer_kind="host"):
             observer = output / 'libcuda_staging_observer.so'
             run('staging-observer-build', [*compiler, *flags, '-fPIC', '-shared', str(source), '-ldl', '-o', str(observer)])
             manifest.update(cuda_observer=str(observer), cuda_observer_sha256=digest(observer))
+        patch_block = ''
+        if root_patches:
+            lines = ['[patch.crates-io]']
+            for dep_name, spec in root_patches.items():
+                if isinstance(spec, dict) and 'git' in spec:
+                    entry = ', '.join(f'{k} = {json.dumps(v)}' for k, v in spec.items())
+                    lines.append(f'{dep_name} = {{ {entry} }}')
+            if len(lines) > 1:
+                patch_block = '\n'.join(lines) + '\n'
+                (library / '.cargo').mkdir(exist_ok=True)
+                (library / '.cargo/config.toml').write_text(patch_block)
         run('fetch', ['cargo', 'fetch', '--locked'], cwd=library)
         consumer = output / 'consumer'
         (consumer / 'src').mkdir(parents=True)
@@ -243,7 +265,8 @@ def build(root, output, toolchain, allow_dirty=False, consumer_kind="host"):
             '[workspace]\n[dependencies]\n'
             'orbite = { path = ' + json.dumps(str(library)) + ', features = ' + json.dumps(features) + ' }\n'
             + ('cudarc = { version = "0.19.0", default-features = false, features = ["std", "driver", "dynamic-loading", "cuda-13000"] }\nserde_json = "1.0.151"\n' if consumer_kind == 'local-copy' else '')
-            + ('libloading = "0.8.9"\n' if consumer_kind == 'storage-cuda' else ''))
+            + ('libloading = "0.8.9"\n' if consumer_kind == 'storage-cuda' else '')
+            + patch_block)
         shutil.copy2(library / 'Cargo.lock', consumer / 'Cargo.lock')
         metadata = json.loads(run('metadata', ['cargo', 'metadata', '--offline', '--format-version', '1'], cwd=consumer))
         dependency = [p for p in metadata['packages'] if p['name'] == 'orbite']
