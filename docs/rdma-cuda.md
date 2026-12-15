@@ -19,38 +19,27 @@ a CPU-only engine in that build does not load it. A missing library or required
 export returns `Unavailable` naming `libibverbs.so.1`. Runtime RDMA still needs
 the host provider and devices. The engine and OrbitRDMA use Rust for progress, resource ownership and port queries.
 
-The `rdma` feature uses OrbitRDMA 0.3.0 for every native verbs operation. The
-combined `rdma,cuda` build enables OrbitRDMA’s `mlx5` feature for DevX keys.
-That feature also enables the standard `dmabuf` interface. The selected PD’s
-provider determines whether it can import a particular export.
-OrbiTE retains CUDA allocation/export lifetimes, peer grants, rail selection
-and progress scheduling. Payloads use RDMA READ/WRITE. Grant completion uses a
-fenced SEND or SEND_WITH_INV, depending on the grant. OrbitRDMA's
-`QueuePair::send_and_poll` fast path requires a private completion queue.
-OrbiTE submits the message with `verbs::post` and lets the lane match its
-completion to the grant. The progress lane polls each CQ in batches of up to 32 and dispatches all returned entries, including valid completions following a fault in the same batch. OrbitRDMA accounts for the physical work and burns GPU key candidates before firmware creation.
+The `rdma` feature uses **OrbitRDMA 0.4.0** (`orbit_rdma::core`) directly for
+every native verbs operation (`ProtectionDomain`, `MemoryRegion`, `MemoryWindow`,
+Type-State `Qp`, `CqGroup`). The combined `rdma,cuda` build enables OrbitRDMA's
+`dmabuf` feature for standard `ibv_reg_dmabuf_mr` registration (alongside
+`nvidia_peermem` / `nv_peer_mem`). OrbiTE retains CUDA allocation/export
+lifetimes, peer sessions, multi-rail slicing (`DeviceSelector` / `RailMonitor`),
+and lock-free per-lane progress workers. Each lane thread owns its `CqGroup`
+exclusively, coalescing consecutive same-QP work requests and sleeping when idle.
 
-For a direct host source, `RdmaConfig.host_source_reuse` defaults to `true`.
-When both peers select Direct memory and the source is host DRAM, each grant on a
-reusable RC QP gets a type-2B window and a private bind-only MR over its exact
-range. OrbiTE also keeps the existing registered-view lease through grant cleanup,
-including for private staging slots. The private MR is the bind target. After payload completion the requester posts a fenced plain SEND with the
-grant binding, waits for its send CQE and sends the same binding in DONE. The
-source matches both DONE and its receive CQE, posts LOCAL_INV, and waits for the
-matching local work ID, QPN and successful opcode. It then deallocates the MW and
-deregisters the private MR before releasing the DMA loan, sending ACK and
-publishing READY. Another window on that QP can stay open throughout. If the
-peer disconnects, the owner fences the QP, resets it, detaches still-bound
-windows, and drains the native owners before releasing the ranges.
+`RdmaConfig.security_mode` selects between two data-plane authorization models:
 
-Set `host_source_reuse = false` to give each Direct host grant a fresh QP,
-private PD and exact-range remote MR. Staged window grants and reusable GPU
-DevX keys use a fenced SEND_WITH_INV and require a receive completion carrying
-the matching invalidated key. A checksum flag alone cannot supply that receipt.
+- **`RdmaSecurityMode::PersistentSlab` (default)**: Registers each memory slab
+  once per active RNIC (`AccessFlags::SLAB_RW`) and caches live RC QPs and remote
+  slab keys in `SessionPool`. Warm transfers execute **0-RTT** one-sided RDMA
+  `READ` / `WRITE` directly without per-transfer TCP handshakes.
+- **`RdmaSecurityMode::StrictWindow`**: Registers parent MRs with
+  `LOCAL_WRITE | MW_BIND` and binds/invalidates a single-use Type-2B
+  `MemoryWindow` per transfer when strict per-operation hardware revocation is
+  required.
 
-The [two-process host window gate](installed-host.md#shared-host-windows) checks
-READ and WRITE on one QP per direction, guard bytes, independent retirement and
-interrupted cleanup. For the private host profile run
+For a single-host Soft-RoCE smoke test run
 `cargo run --locked --features rdma --example rdma_roundtrip -- orbit_rxe 1 1`
 with the selected device, port and GID index.
 

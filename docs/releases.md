@@ -2,17 +2,23 @@
 
 ## Unreleased
 
-- OrbitRDMA 0.3.0 supplies shared host windows with owner-local revocation, batched CQ polling, physical send/receive credits and per-PD GPU key allocation. Cached registrations now carry the IOVA into each grant. This keeps GPU subrange checks correct when the native MR records a dma-buf file offset.
-  Both peers must run the same build. Reusable host grants encode the new
-  release profile in the existing binding. The requester sends a plain SEND
-  followed by DONE. The source replies only after physical grant retirement.
-  [Shared host windows](installed-host.md#shared-host-windows)
+- **OrbitRDMA 0.4.0 zero-allocation core & 0-RTT persistent slab RDMA**:
+  Rewrote the RDMA transport directly over `orbit_rdma::core`
+  (`ProtectionDomain`, `MemoryRegion`, `MemoryWindow`, Type-State `Qp`,
+  `CqGroup`), removing legacy internal C verbs FFI bindings and `mlx5` DevX
+  code. Added `RdmaSecurityMode::{PersistentSlab, StrictWindow}` (defaulting
+  to 0-RTT `PersistentSlab` MRs with cached `(PeerKey, local_nic, remote_nic, qp_index)`
+  QPs and lock-free per-lane `CqGroup` workers with WR batching). GPUDirect
+  RDMA uses standard `dma-buf` (`orbit-rdma/dmabuf`) or `nvidia_peermem` with
+  retained allocation lifetimes. [RDMA and CUDA](rdma-cuda.md#build-and-select-a-path)
 
-- OrbitRDMA supplies device and port queries, RC queues, host and GPU
-  registrations, events, data operations and native teardown. Direct host sources
-  can set `host_source_reuse = false` to allocate a private PD, QP and
-  exact-range MR for each grant. The existing MR-authority handshake governs
-  cleanup. [Host RDMA profiles](rdma-cuda.md#build-and-select-a-path)
+- **Shared-read / exclusive-write range leases & bounded `io_uring` pooling**:
+  Replaced exclusive-only `HostAccess` locking with shared-read / exclusive-write
+  interval leases so concurrent readers (CPU copies, outbound `io_uring`/GDS
+  `WRITE`, outbound RDMA `WRITE`) proceed without lock contention. Added a
+  bounded `io_uring` ring pool (`MAX_POOLED_RINGS = 16`) to reuse rings across
+  sequential file batches, extracted engine request/report types, and unified
+  the 8 core transports behind `TransportBackend` / `TransportCapabilities`.
 
 - Dependency security fixes: PyO3 requires 0.29.3 or a compatible patch
   (locked at 0.29.3), covering GHSA-36hh-v3qg-5jq4 and GHSA-chgr-c6px-7xpp.

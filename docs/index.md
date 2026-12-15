@@ -37,7 +37,9 @@ boundaries, implemented in Rust with no Mooncake C++ dependency.
 ## Status
 
 [Release notes](releases.md) cover the published beta and subsequent work on
-`main`, including OrbitRDMA 0.3.0. Linux CI exercises CPU transfers over TCP,
+`main`, including the **OrbitRDMA 0.4.0** zero-allocation core (default 0-RTT
+persistent slab MRs and lock-free `CqGroup` workers), shared-read range leases,
+and bounded `io_uring` ring pooling. Linux CI exercises CPU transfers over TCP,
 HP-TCP, SHM and io_uring. Current GPU, RDMA and GDS profiles await hardware
 qualification. The [capability matrix](capabilities.md) lists each path and its
 limits. The [qualification records](qualification.md) identify the revisions

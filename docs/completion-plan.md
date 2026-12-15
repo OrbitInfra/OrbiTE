@@ -322,19 +322,14 @@ unlink/unregister races. Physical HP-TCP rails and CXL need installed runs.
 
 Requirements: B04 host profile; F02/F04/F12/F15/F16/F18 foundations.
 
-OrbitRDMA 0.3.0 provides all native RDMA operations, including device and port
-queries, shared CQs, RC setup, registrations, windows, events, and teardown.
-OrbitRDMA also accounts for physical SQ/RQ work, groups selective completions, batches CQ polls and allocates named GPU keys within each PD. OrbiTE owns queue scheduling, grants and cross-transport loans. Reusable host grants
-use independent windows, bound plain SEND/DONE receipts and owner-local invalidation.
-On Linux RXE, the [two-process gate](installed-host.md#shared-host-windows)
-retired A while B stayed bound to the original QP, then completed B for both
-READ and WRITE. It also recovered the bound range after a forced disconnect.
-The packaged consumer passed on stable and Rust 1.85. CPU controls cover
-delayed LOCAL_INV, sticky private-MR cleanup, chained posts, fenced SEND with
-invalidation, RECV slots, private host grant retirement and CQ error fields.
-A single-VM RXE round trip checks the private-PD profile. The packaged two-host gate checks
-guarded READ/WRITE and fresh PD and QP retirement each round. Its physical RNIC
-profile is unqualified. [Private host grants](installed-host.md#private-host-grants)
+OrbitRDMA 0.4.0 (`orbit_rdma::core`) provides all native RDMA operations,
+including device and port queries, `CqGroup` shared completion queues, Type-State
+RC QPs, persistent slab MRs, optional Type-2B windows, standard `dma-buf`
+registration, and teardown. OrbiTE builds 0-RTT persistent slab transfers,
+per-lane WR batching, multi-rail slicing, and cross-transport DMA leases on top.
+Physical two-host InfiniBand/RoCEv2 and GPUDirect runs on the v0.4 stack are
+pending hardware execution; historical pre-v0.4 RoCE records remain archived at
+their original revisions.
 
 QP arrays, persistent multi-context MRs, concurrent grants, transport Workers,
 NUMA affinity, multirail slicing, discovery and periodic monitor recovery are
